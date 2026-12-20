@@ -1,8 +1,6 @@
 name: Build WingTap Windows EXE
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -52,13 +50,15 @@ jobs:
       - name: Create GitHub Release with WingTap.exe
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.${{ github.run_number }}
-          name: "WingTap Desktop v1.4 (build ${{ github.run_number }})"
+          tag_name: v1.5.${{ github.run_number }}
+          name: "WingTap Desktop v1.5 (build ${{ github.run_number }})"
           body: |
             🪽 **WingTap (PC용)** — 0원 무료 AI 컴퓨터 조종사 (Windows)
 
             아래 `WingTap.exe` 파일을 내려받아 더블클릭하면 바로 실행돼요. (Python 설치 불필요)
 
+            - ✨ **Gemini 최신 모델 교체**: 기본 모델을 `gemini-3.8-flash`로 올렸어요. 드롭다운에서 고르거나 모델명을 직접 입력할 수 있고(콤보박스 입력 가능), 2026년 12월 현역 안정 모델 `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` 순으로 자동 폴백하며, 2026-12-01 종료된 `gemini-2.5-flash`·`gemini-2.0-flash` 등 구모델이 `~/.wingtap/config.json`에 남아 있어도 실행 시 자동으로 `gemini-3.8-flash`로 마이그레이션돼요
+            - 🔑 **모든 주요 AI API 자동 지원**: 키 접두사로 자동 연결돼요 — `gsk_…` → Groq, `sk-or-…` → OpenRouter(`google/gemini-2.5-flash` → 무료 `qwen/qwen3-vl-8b-instruct:free` → `openai/gpt-4o-mini` 폴백), `sk-…` → OpenAI(`gpt-4o-mini`), `AIza…`/`AQ.…` → Gemini
             - ⚡ **Groq API 자동 지원**: API 키가 `gsk_…` 로 시작하면 자동으로 Groq(`api.groq.com/openai/v1/chat/completions`, `Authorization: Bearer`)을 사용해요. 화면 분석(비전)은 `qwen/qwen3.8-27b`(이미지 `data:image/jpeg;base64,…`), 텍스트는 `openai/gpt-oss-120b`
             - 🔑 **Gemini 키 그대로 지원**: `AIza…` / `AQ.…` 키는 기존 Gemini(`x-goog-api-key` 헤더)를 그대로 사용해요
             - 🧩 **JSON 파서 보강**: AI가 코드블록(```json)이나 앞뒤 설명을 붙여도 JSON 액션을 안정적으로 추출
