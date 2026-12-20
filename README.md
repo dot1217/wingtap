@@ -5,10 +5,20 @@
 
 - 💰 **비용 0원**: 신용카드 없이 구글 계정으로 발급하는 **무료 Gemini API 키**만 쓰거나, 키 없이 **오프라인 매크로 모드**로도 쓸 수 있어요.
 - 🖥️ **Windows 10/11(부트캠프 포함) + macOS** 지원
-- 🎨 화면 위 투명 오버레이에 **동그라미 + 말풍선 주석** ("여기를 누를게요!")
+- 🎨 화면 위 투명 오버레이에 **동그라미 + 말풍선 주석** ("여기를 누를게요!") + **AI 전용 커서**(빛나는 화살표 + 클릭 리플)
 - 🛑 안전장치: `Esc` 3번 연타 · `■ 중지` 버튼 · 마우스를 화면 모서리로 이동(`FAILSAFE`) · 민감한 동작 전 3초 카운트다운
 
 👉 브라우저에서 바로 체험하는 라이브 데모: **https://dot1217.github.io/wingtap/**
+
+---
+
+## ⚡ 윈도우 바로 실행 — `WingTap.exe`
+
+Python을 따로 설치하지 않아도 되는 실행 파일이에요. 아래 링크를 누르면 **최신 `WingTap.exe`** 가 바로 받아져요.
+
+- ⬇️ **WingTap.exe 바로 받기**: <https://github.com/dot1217/wingtap/releases/latest/download/WingTap.exe>
+- 처음 실행 때 Windows Defender(SmartScreen) 경고가 뜨면 **추가 정보 → 실행**을 누르면 돼요.
+- 새 버전은 소스가 올라올 때마다 **GitHub Actions**(`.github/workflows/build-exe.yml`)가 자동으로 빌드해 Release에 올려요.
 
 ---
 
@@ -16,11 +26,13 @@
 
 | 파일 | 설명 |
 |---|---|
-| `wingtap.py` | 앱 본체 (Python + tkinter) |
+| `wingtap.py` | 앱 본체 (Python + tkinter) — Muse 스타일 사이드바·3탭, 연속 명령(멀티스텝), 로컬 기억(`~/.wingtap/memory.json`), AI 커서 오버레이 |
 | `run_windows.bat` | 윈도우에서 **더블클릭**하면 가상환경·패키지 설치 후 실행 |
 | `requirements.txt` | 필요한 파이썬 패키지 목록 |
 | `index.html` | GitHub Pages 웹 시뮬레이터 + 다운로드 허브 |
 | `README.md` | 지금 보고 있는 설명서 |
+| `.github/workflows/build-exe.yml` | GitHub Actions — `WingTap.exe` 자동 빌드·Release |
+| `tests/test_wingtap.py` | 단위 테스트 (`python -m unittest discover -s tests`) |
 
 한 번에 받기 (ZIP): https://github.com/dot1217/wingtap/archive/refs/heads/main.zip
 
