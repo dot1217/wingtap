@@ -1,0 +1,2238 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🪂 WingTap (윙탭) — 무료 AI 컴퓨터 조종사</title>
+<meta name="description" content="말하거나 글씨로 시키면 화면을 보고 동그라미·말풍선으로 알려 주고, 직접 클릭·타이핑까지 해 주는 0원 무료 AI 컴퓨터 조종사 WingTap(윙탭)! 브라우저 라이브 데모 + 윈도우/맥 앱 다운로드.">
+<meta name="theme-color" content="#0b1220">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪂</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   기본 토큰
+============================================================ */
+:root{
+  --ink:#070d1a;
+  --bg:#0b1220;
+  --bg2:#0e1729;
+  --panel:#111c33;
+  --panel2:#17253f;
+  --line:rgba(148,180,255,.15);
+  --fg:#eaf1ff;
+  --muted:#93a7c6;
+  --sky:#38bdf8;
+  --sky2:#0ea5e9;
+  --green:#22c55e;
+  --green2:#16a34a;
+  --amber:#f59e0b;
+  --red:#ef4444;
+  --violet:#a78bfa;
+  --font-display:'Jua','Noto Sans KR',sans-serif;
+  --font-body:'Noto Sans KR',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,'Cascadia Code',Consolas,monospace;
+  --radius:22px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:var(--font-body);
+  background:var(--bg);
+  color:var(--fg);
+  line-height:1.65;
+  overflow-x:hidden;
+  -webkit-font-smoothing:antialiased;
+}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+::selection{background:rgba(56,189,248,.35)}
+
+/* 배경 별빛 */
+.bg-decor{position:fixed;inset:0;pointer-events:none;z-index:-1;overflow:hidden}
+.bg-decor::before{
+  content:'';position:absolute;inset:0;
+  background:
+    radial-gradient(900px 520px at 12% -5%, rgba(56,189,248,.20), transparent 60%),
+    radial-gradient(800px 520px at 92% 4%, rgba(167,139,250,.16), transparent 60%),
+    radial-gradient(900px 700px at 50% 100%, rgba(34,197,94,.10), transparent 60%);
+}
+.bg-decor::after{
+  content:'';position:absolute;inset:0;opacity:.5;
+  background-image:radial-gradient(1.5px 1.5px at 30px 40px, rgba(255,255,255,.5), transparent 60%),
+    radial-gradient(1px 1px at 120px 90px, rgba(255,255,255,.4), transparent 60%),
+    radial-gradient(1.5px 1.5px at 210px 30px, rgba(255,255,255,.35), transparent 60%),
+    radial-gradient(1px 1px at 300px 150px, rgba(255,255,255,.35), transparent 60%);
+  background-size:340px 220px;
+}
+
+/* ============================================================
+   상단 내비게이션
+============================================================ */
+.nav{
+  position:sticky;top:0;z-index:100;
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  background:rgba(11,18,32,.72);
+  border-bottom:1px solid var(--line);
+}
+.nav-inner{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:18px;padding:12px 20px}
+.brand{display:flex;align-items:center;gap:9px;font-family:var(--font-display);font-size:23px;letter-spacing:.5px}
+.brand .logo{-webkit-text-stroke:0;filter:drop-shadow(0 2px 6px rgba(56,189,248,.5))}
+.brand b{color:var(--sky)}
+.nav-links{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.nav-links a{padding:7px 13px;border-radius:999px;font-size:14.5px;font-weight:500;color:var(--muted);transition:.18s}
+.nav-links a:hover{color:var(--fg);background:rgba(148,180,255,.10)}
+.nav-badge{
+  font-family:var(--font-display);font-size:14px;color:#052e16;background:linear-gradient(135deg,#4ade80,#22c55e);
+  padding:4px 13px;border-radius:999px;white-space:nowrap;box-shadow:0 4px 14px rgba(34,197,94,.35);
+}
+
+/* ============================================================
+   공통 섹션 / 버튼
+============================================================ */
+.section{max-width:1180px;margin:0 auto;padding:76px 20px 10px}
+.section-head{text-align:center;max-width:760px;margin:0 auto 36px}
+.eyebrow{
+  display:inline-block;font-family:var(--font-display);font-size:14px;letter-spacing:1px;
+  color:var(--sky);background:rgba(56,189,248,.10);border:1px solid rgba(56,189,248,.28);
+  padding:4px 15px;border-radius:999px;margin-bottom:14px;
+}
+.section-head h2{font-family:var(--font-display);font-weight:400;font-size:clamp(27px,4vw,40px);line-height:1.25;letter-spacing:.4px;margin-bottom:10px}
+.section-head p{color:var(--muted);font-size:16px}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  font-family:var(--font-display);font-size:17px;letter-spacing:.3px;
+  padding:13px 26px;border-radius:999px;border:0;transition:transform .16s, box-shadow .16s, background .16s;
+}
+.btn:hover{transform:translateY(-2px)}
+.btn:active{transform:translateY(0)}
+.btn.primary{background:linear-gradient(135deg,#38bdf8,#0ea5e9);color:#04121f;box-shadow:0 10px 28px rgba(56,189,248,.35)}
+.btn.green{background:linear-gradient(135deg,#4ade80,#22c55e);color:#052e16;box-shadow:0 10px 28px rgba(34,197,94,.32)}
+.btn.ghost{background:rgba(148,180,255,.08);color:var(--fg);border:1px solid var(--line)}
+.btn.ghost:hover{background:rgba(148,180,255,.14)}
+
+/* ============================================================
+   히어로
+============================================================ */
+.hero{max-width:1180px;margin:0 auto;padding:64px 20px 30px;position:relative}
+.hero-grid{display:grid;grid-template-columns:1.08fr .92fr;gap:44px;align-items:center}
+.hero-kicker{
+  display:inline-flex;align-items:center;gap:8px;font-family:var(--font-display);font-size:15px;
+  color:var(--green);background:rgba(34,197,94,.10);border:1px solid rgba(34,197,94,.3);
+  padding:5px 15px;border-radius:999px;margin-bottom:18px;
+}
+.hero h1{
+  font-family:var(--font-display);font-weight:400;
+  font-size:clamp(37px,5.6vw,62px);line-height:1.16;letter-spacing:.5px;margin-bottom:18px;
+}
+.hero h1 .grad{background:linear-gradient(100deg,#38bdf8 10%,#a78bfa 55%,#4ade80 95%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lead{font-size:18px;color:#b9c8e2;max-width:560px;margin-bottom:26px}
+.hero p.lead b{color:var(--fg)}
+.hero-ctas{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:26px}
+.pill-row{display:flex;gap:8px;flex-wrap:wrap}
+.pill{
+  font-size:13.5px;font-weight:500;color:#cfe0f7;background:rgba(148,180,255,.07);
+  border:1px solid var(--line);padding:6px 13px;border-radius:999px;
+}
+.pill b{color:var(--green)}
+
+/* 히어로 오른쪽 목업 */
+.hero-art{position:relative;min-height:360px}
+.hero-screen{
+  position:relative;border-radius:24px;overflow:hidden;
+  background:linear-gradient(150deg,#cfe6ff,#e6dcff 55%,#ffe1ef);
+  box-shadow:0 30px 70px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.12);
+  aspect-ratio:16/11;padding:18px;
+}
+.hero-screen .hs-dots{display:flex;gap:6px;margin-bottom:12px}
+.hero-screen .hs-dots i{width:10px;height:10px;border-radius:50%;background:rgba(15,23,42,.22)}
+.hero-screen .hs-card{
+  background:rgba(255,255,255,.72);backdrop-filter:blur(6px);border-radius:14px;padding:12px 14px;
+  color:#0f172a;font-size:13px;font-weight:700;box-shadow:0 6px 18px rgba(15,23,42,.08);
+  width:62%;margin-bottom:10px;
+}
+.hero-screen .hs-card small{display:block;font-weight:500;color:#64748b;margin-top:2px}
+.hero-anno{
+  position:absolute;left:57%;top:47%;width:0;height:0;
+}
+.hero-anno .ring{
+  position:absolute;left:-34px;top:-34px;width:68px;height:68px;border-radius:50%;
+  border:5px solid #22c55e;box-shadow:0 0 0 3px rgba(255,255,255,.5), 0 0 22px rgba(34,197,94,.6);
+  animation:heroRing 2.2s ease-in-out infinite;
+}
+.hero-anno .ring.r2{animation-delay:.8s;opacity:0}
+.hero-anno .dot{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:#22c55e}
+.hero-anno .bub{
+  position:absolute;left:52px;top:-78px;white-space:nowrap;background:#0f172a;color:#fff;
+  font-family:var(--font-display);font-size:17px;padding:9px 16px;border-radius:15px;
+  border:2.5px solid #22c55e;box-shadow:0 12px 26px rgba(0,0,0,.35);
+}
+.hero-anno .bub::before{
+  content:'';position:absolute;left:-10px;top:50%;transform:translateY(-50%);
+  border:7px solid transparent;border-right-color:#22c55e;
+}
+@keyframes heroRing{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.14);opacity:.75}}
+.hero-float-bar{
+  position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);
+  display:flex;align-items:center;gap:8px;white-space:nowrap;
+  background:rgba(17,28,51,.96);border:1px solid rgba(56,189,248,.55);
+  border-radius:16px;padding:9px 14px;font-family:var(--font-display);font-size:14.5px;
+  box-shadow:0 18px 40px rgba(0,0,0,.55);
+}
+.hero-float-bar .mini{border-radius:9px;padding:3px 9px;font-size:12.5px}
+.hero-float-bar .mini.g{background:var(--green);color:#052e16}
+.hero-float-bar .mini.r{background:var(--red);color:#fff}
+.hero-float-bar .mini.m{background:var(--panel2);color:var(--fg)}
+.hero-emoji-sky{position:absolute;right:-8px;top:-26px;font-size:46px;filter:drop-shadow(0 8px 14px rgba(0,0,0,.4));animation:bob 3.4s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(-6deg)}50%{transform:translateY(-10px) rotate(5deg)}}
+
+/* ============================================================
+   라이브 데모
+============================================================ */
+#demo{padding-top:84px}
+.demo-controls{
+  background:linear-gradient(180deg,rgba(23,37,63,.85),rgba(17,28,51,.85));
+  border:1px solid var(--line);border-radius:22px;padding:14px;margin-bottom:16px;
+  box-shadow:0 18px 40px rgba(0,0,0,.3);
+}
+.demo-bar{display:flex;gap:9px;align-items:center}
+.mic-btn{
+  display:inline-flex;align-items:center;gap:7px;white-space:nowrap;
+  background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:13px;
+  padding:11px 15px;font-family:var(--font-display);font-size:15.5px;transition:.18s;
+}
+.mic-btn:hover{background:#22365a}
+.mic-btn.listening{background:rgba(239,68,68,.2);border-color:var(--red);color:#fecaca;animation:micPulse 1.1s infinite}
+@keyframes micPulse{50%{box-shadow:0 0 0 7px rgba(239,68,68,.12)}}
+#demoInput{
+  flex:1;min-width:0;background:#0a1426;border:1px solid #24365a;border-radius:13px;
+  color:var(--fg);font-family:var(--font-body);font-size:15.5px;padding:12px 15px;outline:none;
+  transition:border-color .18s, box-shadow .18s;
+}
+#demoInput:focus{border-color:var(--sky);box-shadow:0 0 0 3px rgba(56,189,248,.18)}
+#demoInput::placeholder{color:#5d7192}
+.run-btn{
+  background:linear-gradient(135deg,#4ade80,#22c55e);color:#052e16;border:0;border-radius:13px;
+  padding:12px 20px;font-family:var(--font-display);font-size:16px;white-space:nowrap;transition:.18s;
+  box-shadow:0 8px 20px rgba(34,197,94,.28);
+}
+.run-btn:hover{transform:translateY(-1px)}
+.run-btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+.chip{
+  background:rgba(148,180,255,.07);border:1px solid var(--line);color:#cfe0f7;border-radius:999px;
+  padding:6px 13px;font-size:13.5px;font-weight:500;transition:.16s;
+}
+.chip:hover{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.5);color:#fff;transform:translateY(-1px)}
+.demo-note{margin-top:10px;font-size:12.5px;color:var(--muted)}
+.demo-grid{display:grid;grid-template-columns:minmax(0,1fr) 318px;gap:18px;align-items:start}
+.monitor{
+  border-radius:24px;padding:9px;
+  background:linear-gradient(145deg,#1c2c4a,#0c162a);
+  box-shadow:0 26px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);
+  border:1px solid rgba(148,180,255,.14);
+}
+
+/* ---------- 가상 데스크톱(스테이지) ---------- */
+.stage{
+  --win-bg:#ffffff;--win-fg:#0f172a;--win-sub:#64748b;--win-line:#e2e8f0;--win-bar:#f1f5f9;--win-soft:#f8fafc;
+  position:relative;width:100%;aspect-ratio:16/10;border-radius:17px;overflow:hidden;
+  user-select:none;font-size:15px;
+  background:
+    radial-gradient(circle at 18% 18%, #7dd3fc 0%, transparent 46%),
+    radial-gradient(circle at 82% 12%, #c4b5fd 0%, transparent 42%),
+    radial-gradient(circle at 70% 90%, #fbcfe8 0%, transparent 45%),
+    linear-gradient(160deg,#dbeafe,#e0e7ff 52%,#fce7f3);
+  transition:background .5s;
+}
+.stage.dark{
+  --win-bg:#131f36;--win-fg:#e8f0ff;--win-sub:#93a7c6;--win-line:#25375a;--win-bar:#0f1a2e;--win-soft:#0f1a2e;
+  background:
+    radial-gradient(circle at 18% 18%, #0c4a6e 0%, transparent 52%),
+    radial-gradient(circle at 82% 12%, #4c1d95 0%, transparent 48%),
+    radial-gradient(circle at 70% 90%, #164e63 0%, transparent 45%),
+    linear-gradient(160deg,#0b1220,#111c33 58%,#1e1b4b);
+}
+
+/* 데스크톱 아이콘 */
+@media (max-width: 980px){
+  .stage{font-size:13px}
+}
+@media (max-width: 640px){
+  .stage{font-size:11.5px}
+}
+.desktop-icons{position:absolute;left:1.4em;top:1.5em;display:flex;flex-direction:column;gap:.55em;z-index:2}
+.dicon{
+  display:flex;flex-direction:column;align-items:center;gap:.15em;width:4.6em;padding:.45em .2em;
+  background:transparent;border:0;border-radius:.75em;color:#0f172a;transition:background .15s, transform .15s;
+}
+.dicon:hover{background:rgba(255,255,255,.35);transform:translateY(-1px)}
+.stage.dark .dicon{color:#e8f0ff}
+.stage.dark .dicon:hover{background:rgba(148,180,255,.14)}
+.di-emoji{font-size:1.9em;line-height:1;filter:drop-shadow(0 3px 4px rgba(0,0,0,.22))}
+.di-name{font-size:.72em;font-weight:700;text-shadow:0 1px 2px rgba(255,255,255,.55);white-space:nowrap}
+.stage.dark .di-name{text-shadow:0 1px 3px rgba(0,0,0,.7)}
+
+/* 가상 창 */
+.vwin{
+  position:absolute;display:none;flex-direction:column;overflow:hidden;
+  background:var(--win-bg);color:var(--win-fg);
+  border-radius:.9em;border:1px solid var(--win-line);
+  box-shadow:0 1.4em 3em rgba(15,23,42,.35), 0 .2em .5em rgba(15,23,42,.18);
+  z-index:10;
+}
+.vwin.open{display:flex;animation:winIn .3s cubic-bezier(.2,.9,.3,1.15) both}
+@keyframes winIn{from{opacity:0;transform:translateY(14px) scale(.95)}to{opacity:1;transform:none}}
+.wbar{
+  display:flex;align-items:center;gap:.45em;padding:.55em .8em;background:var(--win-bar);
+  border-bottom:1px solid var(--win-line);flex:0 0 auto;cursor:default;
+}
+.wdot{width:.7em;height:.7em;border-radius:50%}
+.wdot.r{background:#f87171}.wdot.y{background:#fbbf24}.wdot.g{background:#4ade80}
+.wtitle{font-size:.82em;font-weight:700;margin-left:.3em;color:var(--win-fg);white-space:nowrap}
+.wclose{
+  margin-left:auto;background:transparent;border:0;color:var(--win-sub);font-size:.85em;
+  width:1.9em;height:1.9em;border-radius:.5em;line-height:1;transition:.15s;
+}
+.wclose:hover{background:rgba(239,68,68,.16);color:#ef4444}
+
+/* 메모장 */
+#win-notepad{left:23%;top:6%;width:52%;height:68%}
+.np-menu{font-size:.72em;color:var(--win-sub);padding:.3em .9em;border-bottom:1px solid var(--win-line);flex:0 0 auto}
+.np-area{
+  flex:1;padding:.8em 1em;font-size:.95em;line-height:1.55;white-space:pre-wrap;overflow:auto;outline:none;
+  font-family:var(--font-body);
+}
+.np-area:empty::before{content:'여기에 메모를 적어요...';color:var(--win-sub);opacity:.7}
+.np-area::after{
+  content:'';display:inline-block;width:2px;height:1.1em;background:var(--sky);
+  vertical-align:-.18em;margin-left:1px;animation:caretBlink 1s steps(1) infinite;
+}
+@keyframes caretBlink{50%{opacity:0}}
+.np-status{font-size:.66em;color:var(--win-sub);padding:.3em .9em;border-top:1px solid var(--win-line);flex:0 0 auto}
+
+/* 계산기 */
+#win-calc{left:57%;top:11%;width:29%;min-width:200px;height:74%}
+.calc-display{
+  flex:0 0 auto;text-align:right;font-family:var(--font-mono);font-weight:600;
+  font-size:1.65em;padding:.45em .7em .3em;color:var(--win-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:2.1em;
+}
+.calc-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:1fr;gap:.3em;padding:.4em .5em .6em}
+.ck{
+  border:0;border-radius:.55em;background:var(--win-soft);color:var(--win-fg);
+  font-family:var(--font-mono);font-size:1em;font-weight:600;transition:.1s;min-height:0;
+}
+.ck:hover{filter:brightness(.94)}
+.ck:active{transform:scale(.95)}
+.ck.fn{background:rgba(148,163,184,.25);color:var(--win-fg)}
+.ck.op{background:rgba(56,189,248,.2);color:var(--sky2);font-size:1.15em}
+.stage.dark .ck.op{color:#7dd3fc}
+.ck.eq{background:linear-gradient(135deg,#38bdf8,#0ea5e9);color:#04121f;font-size:1.15em}
+.ck.zero{grid-column:span 2}
+
+/* 설정 */
+#win-settings{left:25%;top:11%;width:47%;height:64%}
+.set-body{flex:1;padding:.9em 1.15em;overflow:auto}
+.set-body h3{font-family:var(--font-display);font-weight:400;font-size:1em;color:var(--win-sub);margin-bottom:.5em}
+.set-row{
+  display:flex;align-items:center;justify-content:space-between;gap:1em;
+  padding:.65em .8em;background:var(--win-soft);border:1px solid var(--win-line);border-radius:.7em;margin-bottom:.55em;
+}
+.set-txt b{display:block;font-size:.86em}
+.set-txt small{display:block;font-size:.68em;color:var(--win-sub);font-weight:500}
+.switch{
+  position:relative;width:3em;height:1.65em;border-radius:999px;border:0;background:#cbd5e1;transition:background .2s;flex:0 0 auto;
+}
+.switch span{
+  position:absolute;left:.18em;top:.18em;width:1.29em;height:1.29em;border-radius:50%;background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.25);transition:transform .22s cubic-bezier(.3,1.4,.5,1);
+}
+.switch[aria-checked="true"]{background:var(--sky2)}
+.switch[aria-checked="true"] span{transform:translateX(1.35em)}
+.slider-mock{width:38%;height:.5em;border-radius:999px;background:rgba(148,163,184,.35);position:relative;flex:0 0 auto}
+.slider-mock span{position:absolute;left:0;top:0;bottom:0;width:60%;border-radius:999px;background:var(--sky2)}
+.pill-on{font-size:.68em;font-weight:800;color:#052e16;background:#4ade80;padding:.15em .65em;border-radius:999px;flex:0 0 auto}
+
+/* 브라우저 */
+#win-browser{left:19%;top:4.5%;width:62%;height:79%}
+.br-bar{display:flex;align-items:center;gap:.6em;padding:.4em .7em;background:var(--win-bar);border-bottom:1px solid var(--win-line);flex:0 0 auto}
+.br-nav{font-size:.72em;color:var(--win-sub);letter-spacing:.05em;white-space:nowrap}
+.br-url{
+  flex:1;min-width:0;background:var(--win-bg);border:1px solid var(--win-line);border-radius:999px;
+  font-size:.72em;padding:.25em .9em;color:var(--win-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-mono);
+}
+.br-content{flex:1;overflow:auto;background:#fff;color:#0f172a}
+.stage.dark .br-content{background:#f8fafc}
+.br-content::-webkit-scrollbar{width:8px}
+.br-content::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:99px}
+.br-search-input{
+  background:#f1f5f9;border:1px solid #e2e8f0;border-radius:999px;padding:.35em 1em;font-size:.78em;
+  color:#0f172a;font-weight:600;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.br-search-input.empty{color:#94a3b8;font-weight:500}
+
+/* 유튜브 */
+.yt{height:100%;display:flex;flex-direction:column;background:#fff}
+.yt-head{display:flex;align-items:center;gap:.8em;padding:.55em .9em;border-bottom:1px solid #f1f5f9;flex:0 0 auto}
+.yt-logo{font-weight:900;color:#ef4444;font-size:.9em;letter-spacing:-.02em;white-space:nowrap}
+.yt-list{flex:1;overflow:auto;padding:.55em .8em;display:flex;flex-direction:column;gap:.55em}
+.yt-item{display:flex;gap:.7em;align-items:flex-start}
+.yt-thumb{
+  width:38%;flex:0 0 38%;aspect-ratio:16/9;border-radius:.5em;position:relative;overflow:hidden;
+  box-shadow:0 2px 6px rgba(15,23,42,.18);
+}
+.yt-dur{position:absolute;right:.35em;bottom:.3em;background:rgba(0,0,0,.78);color:#fff;font-size:.6em;font-weight:700;padding:.05em .4em;border-radius:.3em}
+.yt-meta{min-width:0;flex:1}
+.yt-title{font-size:.8em;font-weight:700;line-height:1.35;color:#0f172a;margin-bottom:.2em}
+.yt-sub{font-size:.66em;color:#64748b}
+
+/* 구글 */
+.gg{height:100%;overflow:auto;background:#fff;padding:.9em 1.1em}
+.gg-top{display:flex;align-items:center;gap:.9em;margin-bottom:.8em}
+.gg-logo{font-weight:900;font-size:1.7em;letter-spacing:-.04em;background:linear-gradient(90deg,#4285f4 0 25%,#ea4335 25% 50%,#fbbc05 50% 75%,#34a853 75%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.gg-logo.small{font-size:1.05em}
+.gg-home{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9em;padding:1em}
+.gg-home .gg-logo{font-size:2.4em}
+.gg-home .br-search-input{flex:0 0 auto;width:74%;text-align:center}
+.gg-btns{display:flex;gap:.6em}
+.gg-btns span{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:.5em;padding:.35em .9em;font-size:.72em;font-weight:600;color:#334155}
+.gg-item{margin-bottom:.75em}
+.gg-url{font-size:.62em;color:#15803d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gg-title{font-size:.86em;color:#1d4ed8;font-weight:600;line-height:1.35}
+.gg-snip{font-size:.7em;color:#475569;line-height:1.45}
+
+/* 네이버 */
+.nv{height:100%;display:flex;flex-direction:column;background:#fff}
+.nv-head{display:flex;align-items:center;gap:.8em;padding:.55em .9em;border-bottom:1px solid #f1f5f9;flex:0 0 auto}
+.nv-logo{font-weight:900;color:#03c75a;font-size:1.1em;letter-spacing:-.03em;white-space:nowrap}
+.nv-list{flex:1;overflow:auto;padding:.6em .9em}
+.nv-item{padding:.5em 0;border-bottom:1px solid #f1f5f9}
+.nv-title{font-size:.8em;font-weight:700;color:#0f172a;line-height:1.35}
+.nv-title em{color:#03c75a;font-style:normal}
+.nv-snip{font-size:.68em;color:#64748b;margin-top:.15em}
+
+/* 브라우저 홈 */
+.br-home{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8em;padding:1em;background:linear-gradient(160deg,#f8fafc,#eef2ff)}
+.br-home-title{font-family:var(--font-display);font-size:1.15em;color:#0f172a}
+.br-tiles{display:flex;gap:.7em}
+.br-tile{
+  width:5.2em;height:5.2em;border-radius:1em;border:1px solid #e2e8f0;background:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.1em;
+  font-weight:900;font-size:1em;box-shadow:0 .4em 1em rgba(15,23,42,.08);transition:.15s;color:#0f172a;
+}
+.br-tile:hover{transform:translateY(-2px)}
+.br-tile span{font-size:.62em;font-weight:700;color:#475569}
+.br-tile.yt{color:#ef4444}
+.br-tile.gg{color:#4285f4}
+.br-tile.nv{color:#03c759}
+.br-home-sub{font-size:.68em;color:#64748b}
+
+/* 작업 표시줄 */
+.taskbar{
+  position:absolute;left:0;right:0;bottom:0;height:2.9em;display:flex;align-items:center;gap:.4em;
+  padding:0 .6em;background:rgba(15,23,42,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-top:1px solid rgba(255,255,255,.08);z-index:40;color:#e2e8f0;
+}
+.start{
+  width:2.1em;height:2.1em;border-radius:.55em;border:0;background:rgba(56,189,248,.2);
+  font-size:1em;line-height:1;display:grid;place-items:center;transition:.15s;
+}
+.start:hover{background:rgba(56,189,248,.35)}
+.task-apps{display:flex;gap:.3em;flex:1;overflow:hidden}
+.task-icon{
+  width:2.05em;height:2.05em;border-radius:.5em;border:0;background:transparent;font-size:1em;line-height:1;
+  display:grid;place-items:center;color:#e2e8f0;transition:.15s;position:relative;
+}
+.task-icon:hover{background:rgba(148,180,255,.16)}
+.task-icon.running{background:rgba(148,180,255,.14)}
+.task-icon.running::after{content:'';position:absolute;bottom:.12em;left:50%;transform:translateX(-50%);width:.55em;height:.18em;border-radius:99px;background:var(--sky)}
+.tray{background:transparent;border:0;font-size:.95em;line-height:1;width:2em;height:2em;border-radius:.5em;color:#e2e8f0}
+.tray:hover{background:rgba(148,180,255,.16)}
+.clock{font-family:var(--font-mono);font-size:.72em;font-weight:600;padding-right:.3em;white-space:nowrap}
+
+/* 주석 레이어 / 커서 / 토스트 */
+.anno-layer{position:absolute;inset:0;pointer-events:none;z-index:60}
+.anno{position:absolute;width:0;height:0;transform-origin:0 0;pointer-events:none}
+.anno.green{--anno:#22c55e}
+.anno.sky{--anno:#38bdf8}
+.anno.amber{--anno:#f59e0b}
+.anno-ring{
+  position:absolute;left:-46px;top:-46px;width:92px;height:92px;border-radius:50%;
+  border:5px solid var(--anno);box-shadow:0 0 0 3px rgba(255,255,255,.45), 0 0 22px var(--anno);
+  animation:ringPop .38s cubic-bezier(.2,1.55,.4,1) both;
+}
+.anno-ring.delay{animation:ringPulse 1.15s ease-out .15s infinite;opacity:0}
+@keyframes ringPop{from{transform:scale(.25);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes ringPulse{0%{transform:scale(1);opacity:.85}100%{transform:scale(1.62);opacity:0}}
+.anno-dot{position:absolute;left:-7px;top:-7px;width:14px;height:14px;border-radius:50%;background:var(--anno);box-shadow:0 0 0 2px rgba(255,255,255,.6);animation:ringPop .3s both}
+.anno-bubble{
+  position:absolute;white-space:nowrap;background:#0f172a;color:#fff;border:2.5px solid var(--anno);
+  border-radius:15px;padding:8px 15px;font-family:var(--font-display);font-size:17px;letter-spacing:.2px;
+  box-shadow:0 12px 28px rgba(0,0,0,.4);animation:bubblePop .26s cubic-bezier(.2,1.4,.4,1) both;
+}
+.anno-bubble.tail-left::after{
+  content:'';position:absolute;left:-10px;top:50%;transform:translateY(-50%);
+  border:7px solid transparent;border-right-color:var(--anno);
+}
+.anno-bubble.tail-right::after{
+  content:'';position:absolute;right:-10px;top:50%;transform:translateY(-50%);
+  border:7px solid transparent;border-left-color:var(--anno);
+}
+.anno-bubble.tail-top::after{
+  content:'';position:absolute;left:50%;top:-10px;transform:translateX(-50%);
+  border:7px solid transparent;border-bottom-color:var(--anno);
+}
+@keyframes bubblePop{from{opacity:0;transform:scale(.82) translateY(6px)}to{opacity:1;transform:none}}
+
+.card-bubble{
+  position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);max-width:min(78%,560px);
+  background:#0f172a;color:#fff;border:3px solid var(--sky);border-radius:18px;padding:13px 20px;
+  font-family:var(--font-display);font-size:18px;line-height:1.45;text-align:center;
+  box-shadow:0 18px 44px rgba(0,0,0,.5);animation:bubblePop .28s both;z-index:62;
+}
+.card-bubble.green{border-color:var(--green)}
+.card-bubble.amber{border-color:var(--amber)}
+.card-bubble.out{transition:opacity .24s, transform .24s;opacity:0;transform:translate(-50%,-50%) scale(.92)}
+
+.ripple{
+  position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;
+  border:3px solid rgba(255,255,255,.95);box-shadow:0 0 12px rgba(56,189,248,.7);
+  pointer-events:none;z-index:66;animation:rippleAnim .55s ease-out forwards;
+}
+@keyframes rippleAnim{from{transform:scale(.4);opacity:1}to{transform:scale(4.2);opacity:0}}
+
+.vcursor{
+  position:absolute;left:0;top:0;width:27px;height:27px;z-index:70;pointer-events:none;
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.4));will-change:transform;
+}
+.vcursor svg{width:100%;height:100%;display:block;transform-origin:20% 12%;overflow:visible}
+.vcursor.clicking svg{animation:clickPress .24s ease}
+@keyframes clickPress{45%{transform:scale(.72)}}
+
+.vol-hud{
+  position:absolute;right:.9em;bottom:3.3em;display:flex;align-items:center;gap:.55em;
+  background:rgba(15,23,42,.9);color:#fff;border-radius:.85em;padding:.45em .8em;font-size:.8em;font-weight:700;
+  opacity:0;transform:translateY(6px);transition:.22s;z-index:80;pointer-events:none;border:1px solid rgba(255,255,255,.12);
+}
+.vol-hud.show{opacity:1;transform:none}
+.vol-bar{width:5.4em;height:.45em;border-radius:99px;background:rgba(255,255,255,.18);overflow:hidden}
+.vol-bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80);border-radius:99px;transition:width .25s}
+
+.stage-toast{
+  position:absolute;left:50%;top:.85em;transform:translate(-50%,-14px);pointer-events:none;
+  background:rgba(15,23,42,.94);color:#fff;border:1px solid rgba(56,189,248,.4);
+  padding:.5em 1.05em;border-radius:999px;font-family:var(--font-display);font-size:.85em;
+  opacity:0;transition:.25s;z-index:85;white-space:nowrap;max-width:92%;overflow:hidden;text-overflow:ellipsis;
+}
+.stage-toast.show{opacity:1;transform:translate(-50%,0)}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:78}
+.flash.go{animation:flashAnim .5s ease-out}
+@keyframes flashAnim{0%{opacity:0}18%{opacity:.92}100%{opacity:0}}
+
+/* 로그 패널 */
+.log-panel{
+  background:linear-gradient(180deg,rgba(23,37,63,.8),rgba(17,28,51,.8));
+  border:1px solid var(--line);border-radius:22px;padding:16px 16px 12px;
+  display:flex;flex-direction:column;min-height:420px;max-height:640px;
+}
+.log-panel h4{font-family:var(--font-display);font-weight:400;font-size:17px;color:var(--sky);margin-bottom:10px;display:flex;align-items:center;gap:7px}
+#demoLog{
+  list-style:none;counter-reset:step;flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;
+  font-size:14px;
+}
+#demoLog li{
+  counter-increment:step;display:flex;gap:9px;align-items:flex-start;
+  background:rgba(148,180,255,.06);border:1px solid rgba(148,180,255,.09);border-radius:11px;padding:8px 11px;
+  animation:logIn .28s ease both;line-height:1.45;color:#dbe7fb;
+}
+#demoLog li::before{
+  content:counter(step);flex:0 0 auto;width:20px;height:20px;border-radius:50%;
+  background:rgba(56,189,248,.2);color:var(--sky);font-family:var(--font-display);font-size:12.5px;
+  display:grid;place-items:center;margin-top:1px;
+}
+#demoLog li:first-child{background:rgba(34,197,94,.10);border-color:rgba(34,197,94,.28);color:#bbf7d0}
+#demoLog li:first-child::before{content:'🗣';background:rgba(34,197,94,.22);color:#86efac;font-size:11px}
+@keyframes logIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+.log-empty{color:var(--muted);font-size:13.5px;text-align:center;padding:28px 8px}
+.log-foot{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:11.5px;color:var(--muted);line-height:1.5}
+#demoLog::-webkit-scrollbar{width:6px}
+#demoLog::-webkit-scrollbar-thumb{background:#2b3f63;border-radius:99px}
+
+/* ============================================================
+   기능 카드 / 비교표
+============================================================ */
+.feat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feat-card{
+  background:linear-gradient(180deg,rgba(23,37,63,.72),rgba(17,28,51,.72));
+  border:1px solid var(--line);border-radius:20px;padding:22px 20px;transition:.2s;
+}
+.feat-card:hover{transform:translateY(-3px);border-color:rgba(56,189,248,.4);box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.feat-ico{font-size:30px;line-height:1;margin-bottom:10px;display:block}
+.feat-card h3{font-family:var(--font-display);font-weight:400;font-size:19px;margin-bottom:6px;letter-spacing:.3px}
+.feat-card p{font-size:14.5px;color:var(--muted)}
+.feat-card code{font-family:var(--font-mono);font-size:12.5px;background:rgba(56,189,248,.12);color:#7dd3fc;padding:1px 6px;border-radius:6px}
+
+.compare-wrap{margin-top:26px;overflow-x:auto;border-radius:20px;border:1px solid var(--line)}
+.compare{width:100%;border-collapse:collapse;min-width:560px;font-size:14.5px}
+.compare th,.compare td{padding:13px 18px;text-align:left;border-bottom:1px solid rgba(148,180,255,.09)}
+.compare thead th{background:rgba(56,189,248,.09);font-family:var(--font-display);font-weight:400;font-size:16px}
+.compare tbody tr:last-child td{border-bottom:0}
+.compare td:first-child{color:var(--muted)}
+.compare .yes{color:#4ade80;font-weight:700}
+.compare .no{color:#94a3b8}
+.compare .hl{color:#38bdf8;font-weight:700}
+
+/* ============================================================
+   다운로드 허브
+============================================================ */
+.dl-cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:26px}
+.file-hub{
+  background:linear-gradient(180deg,rgba(23,37,63,.8),rgba(17,28,51,.8));
+  border:1px solid var(--line);border-radius:22px;overflow:hidden;
+}
+.file-tabs{display:flex;gap:6px;padding:12px 14px 0;flex-wrap:wrap;border-bottom:1px solid var(--line);background:rgba(11,18,32,.35)}
+.file-tab{
+  background:transparent;border:1px solid transparent;border-bottom:0;color:var(--muted);
+  font-family:var(--font-mono);font-size:13px;font-weight:600;padding:9px 15px;border-radius:11px 11px 0 0;transition:.15s;
+  position:relative;top:1px;
+}
+.file-tab:hover{color:var(--fg)}
+.file-tab.active{background:var(--panel);color:var(--sky);border-color:var(--line);border-bottom:1px solid var(--panel)}
+.file-panel{padding:16px 18px 18px}
+.file-info{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.file-info .fname{font-family:var(--font-mono);font-size:15px;font-weight:600;color:var(--fg)}
+.file-info .fdesc{font-size:13px;color:var(--muted);margin-left:10px}
+.file-actions{display:flex;gap:8px}
+.mini-btn{
+  display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;
+  background:rgba(148,180,255,.09);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 13px;transition:.15s;
+}
+.mini-btn:hover{background:rgba(148,180,255,.18)}
+.mini-btn.primary{background:linear-gradient(135deg,#38bdf8,#0ea5e9);color:#04121f;border:0;box-shadow:0 6px 16px rgba(56,189,248,.28)}
+.code-view{
+  background:#08101f;border:1px solid #1c2c49;border-radius:14px;padding:16px;overflow:auto;
+  max-height:400px;font-family:var(--font-mono);font-size:12.5px;line-height:1.6;color:#c7d8f5;white-space:pre;tab-size:4;
+}
+.code-view::-webkit-scrollbar{width:8px;height:8px}
+.code-view::-webkit-scrollbar-thumb{background:#26395c;border-radius:99px}
+
+/* ============================================================
+   가이드
+============================================================ */
+.guide-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.step-card{
+  background:linear-gradient(180deg,rgba(23,37,63,.72),rgba(17,28,51,.72));
+  border:1px solid var(--line);border-radius:20px;padding:22px;display:flex;gap:16px;position:relative;
+}
+.step-num{
+  flex:0 0 auto;width:42px;height:42px;border-radius:14px;display:grid;place-items:center;
+  font-family:var(--font-display);font-size:21px;color:#04121f;
+  background:linear-gradient(135deg,#38bdf8,#0ea5e9);box-shadow:0 6px 16px rgba(56,189,248,.3);
+}
+.step-card.green .step-num{background:linear-gradient(135deg,#4ade80,#22c55e);box-shadow:0 6px 16px rgba(34,197,94,.3)}
+.step-card.amber .step-num{background:linear-gradient(135deg,#fbbf24,#f59e0b);box-shadow:0 6px 16px rgba(245,158,11,.3)}
+.step-card.pink .step-num{background:linear-gradient(135deg,#f472b6,#ec4899);box-shadow:0 6px 16px rgba(236,72,153,.3)}
+.step-card h3{font-family:var(--font-display);font-weight:400;font-size:19px;margin-bottom:6px;letter-spacing:.3px}
+.step-card p,.step-card li{font-size:14.5px;color:#c3d3ec}
+.step-card ul{padding-left:18px;margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.step-card a{color:var(--sky);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.step-card code{font-family:var(--font-mono);font-size:12.5px;background:rgba(56,189,248,.12);color:#7dd3fc;padding:1px 6px;border-radius:6px}
+.step-card pre{
+  margin-top:9px;background:#08101f;border:1px solid #1c2c49;border-radius:11px;padding:11px 13px;
+  font-family:var(--font-mono);font-size:12.5px;line-height:1.6;color:#c7d8f5;overflow:auto;
+}
+.cmd-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cmd-chips span{font-size:12.5px;font-weight:500;color:#cfe0f7;background:rgba(148,180,255,.08);border:1px solid var(--line);padding:4px 10px;border-radius:999px}
+
+/* ============================================================
+   FAQ
+============================================================ */
+.faq{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.faq details{
+  background:linear-gradient(180deg,rgba(23,37,63,.72),rgba(17,28,51,.72));
+  border:1px solid var(--line);border-radius:16px;overflow:hidden;
+}
+.faq summary{
+  list-style:none;cursor:pointer;padding:16px 20px;font-family:var(--font-display);font-size:17px;letter-spacing:.2px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:'＋';color:var(--sky);font-size:20px;transition:transform .2s}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{padding:0 20px 18px;font-size:14.5px;color:var(--muted)}
+.faq details p b{color:var(--fg)}
+
+/* ============================================================
+   푸터
+============================================================ */
+footer{
+  margin-top:80px;border-top:1px solid var(--line);padding:34px 20px 44px;text-align:center;color:var(--muted);font-size:13.5px;
+}
+.foot-brand{font-family:var(--font-display);font-size:22px;color:var(--fg);margin-bottom:8px}
+.foot-brand b{color:var(--sky)}
+.foot-links{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin:12px 0}
+.foot-links a{color:#b9c8e2;font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.foot-links a:hover{color:var(--sky)}
+
+/* ============================================================
+   반응형
+============================================================ */
+@media (max-width: 980px){
+  .hero-grid{grid-template-columns:1fr;gap:34px}
+  .hero-art{max-width:540px;margin:0 auto;width:100%}
+  .demo-grid{grid-template-columns:1fr}
+  .log-panel{min-height:240px;max-height:360px}
+  .feat-grid{grid-template-columns:repeat(2,1fr)}
+  .guide-grid{grid-template-columns:1fr}
+}
+@media (max-width: 720px){
+  .nav-links a{padding:6px 9px;font-size:13px}
+  .nav-badge{display:none}
+  #win-notepad{left:8%;top:9%;width:84%;height:64%}
+  #win-calc{left:21%;top:11%;width:58%;height:66%}
+  #win-settings{left:10%;top:12%;width:80%;height:60%}
+  #win-browser{left:4%;top:5%;width:92%;height:78%}
+  .desktop-icons{left:.9em;top:1em}
+  .anno-bubble{font-size:14px;padding:6px 11px}
+  .anno-ring{left:-36px;top:-36px;width:72px;height:72px;border-width:4px}
+  .card-bubble{font-size:15px;padding:11px 15px}
+  .feat-grid{grid-template-columns:1fr}
+  .demo-bar{flex-wrap:wrap}
+  #demoInput{flex-basis:100%;order:3}
+  .run-btn{flex:1}
+}
+@media (max-width: 480px){
+  .section{padding:56px 14px 6px}
+  .hero{padding:42px 14px 22px}
+  .btn{font-size:15.5px;padding:12px 20px}
+  .demo-controls{padding:11px}
+  .stage{aspect-ratio:4/3}
+  #win-notepad{left:5%;top:8%;width:90%;height:66%}
+  #win-calc{left:14%;top:10%;width:72%;height:68%}
+  #win-settings{left:6%;top:11%;width:88%;height:62%}
+  #win-browser{left:3%;top:4%;width:94%;height:80%}
+  .desktop-icons{gap:.35em}
+  .dicon{width:3.9em}
+  .di-emoji{font-size:1.55em}
+}
+</style>
+</head>
+<body>
+<div class="bg-decor" aria-hidden="true"></div>
+
+<!-- ===================== NAV ===================== -->
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top"><span class="logo">🪂</span>WingTap <b>윙탭</b></a>
+    <nav class="nav-links" aria-label="주요 메뉴">
+      <a href="#demo">🎮 라이브 데모</a>
+      <a href="#features">✨ 기능</a>
+      <a href="#download">📥 다운로드</a>
+      <a href="#guide">📖 사용법</a>
+      <a href="#faq">💬 FAQ</a>
+      <a href="https://github.com/dot1217/wingtap" target="_blank" rel="noopener">🐙 GitHub</a>
+    </nav>
+    <span class="nav-badge">₩0 · 100% 무료</span>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ===================== HERO ===================== -->
+<section class="hero">
+  <div class="hero-grid">
+    <div>
+      <span class="hero-kicker">🪂 WingTap (윙탭) · 말하면 화면을 보고 눌러 주는 무료 AI 조종사</span>
+      <h1>말하면, <span class="grad">화면을 보고</span><br>동그라미로 알려 주고<br><span class="grad">직접 눌러 줘요.</span></h1>
+      <p class="lead">
+        “설정에서 다크모드 켜 줘”, “유튜브에서 로블록스 검색해 줘”처럼 말하거나 적으면
+        AI가 <b>화면을 캡처해서 보고</b>, <b>초록 동그라미 + 말풍선</b>으로 어디를 누를지 알려 준 다음
+        <b>마우스·키보드로 실제 조작</b>까지 해 줘요. 돈은 <b>0원</b>!
+      </p>
+      <div class="hero-ctas">
+        <a class="btn primary" href="#demo">🎬 라이브 데모 해 보기</a>
+        <a class="btn green" href="#download">⬇️ 무료로 받기</a>
+        <a class="btn ghost" href="https://github.com/dot1217/wingtap" target="_blank" rel="noopener">🐙 GitHub</a>
+      </div>
+      <div class="pill-row">
+        <span class="pill">✨ <b>무료</b> Gemini API 키</span>
+        <span class="pill">⚡ API 키 없이도 <b>매크로 모드</b></span>
+        <span class="pill">🪟 Windows 10/11 · 🍎 macOS</span>
+        <span class="pill">🛑 Esc 3번 연타 = 즉시 정지</span>
+      </div>
+    </div>
+
+    <div class="hero-art" aria-hidden="true">
+      <span class="hero-emoji-sky">🪂</span>
+      <div class="hero-screen">
+        <div class="hs-dots"><i></i><i></i><i></i></div>
+        <div class="hs-card">⚙️ 설정 <small>다크 모드 · 볼륨 · 와이파이</small></div>
+        <div class="hs-card">📝 메모장 <small>오늘의 숙제: 수학 23쪽 풀기</small></div>
+        <div class="hs-card">🧮 계산기 <small>12 × 3 = 36</small></div>
+        <div class="hero-anno">
+          <div class="ring"></div><div class="ring r2"></div><div class="dot"></div>
+          <div class="bub">여기를 누를게요!</div>
+        </div>
+      </div>
+      <div class="hero-float-bar">
+        <span>🪂 WingTap</span>
+        <span class="mini m">🎤 마이크</span>
+        <span class="mini g">▶ 실행</span>
+        <span class="mini r">■ 중지</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LIVE DEMO ===================== -->
+<section id="demo" class="section">
+  <div class="section-head">
+    <span class="eyebrow">🎮 라이브 데모</span>
+    <h2>브라우저에서 바로 체험해 봐요!</h2>
+    <p>아래 가상 데스크톱에서 실제 WingTap처럼 <b>동그라미 · 말풍선 · 커서</b>가 움직여요.
+       마이크(무료 한국어 음성 인식)나 글씨로 자유롭게 명령해 보세요.</p>
+  </div>
+
+  <div class="demo-controls">
+    <div class="demo-bar">
+      <button class="mic-btn" id="micBtn" type="button" aria-label="마이크로 말하기">
+        <span class="mic-ico" id="micIco">🎤</span><span id="micLabel">마이크</span>
+      </button>
+      <input id="demoInput" type="text" placeholder="예) 다크모드 켜줘  ·  계산기로 12 곱하기 3 계산해줘  ·  유튜브에서 로블록스 검색해줘" autocomplete="off" maxlength="120">
+      <button class="run-btn" id="runBtn" type="button">▶ 실행</button>
+    </div>
+    <div class="chips" id="quickChips">
+      <button class="chip" type="button" data-cmd="다크모드 켜줘">🌙 다크모드 켜줘</button>
+      <button class="chip" type="button" data-cmd="계산기로 12 곱하기 3 계산해줘">🧮 12 곱하기 3</button>
+      <button class="chip" type="button" data-cmd="메모장에 숙제 적어줘">📝 메모장에 숙제 적어줘</button>
+      <button class="chip" type="button" data-cmd="유튜브에서 로블록스 검색해줘">▶️ 유튜브에서 로블록스 검색</button>
+      <button class="chip" type="button" data-cmd="볼륨 올려줘">🔊 볼륨 올려줘</button>
+      <button class="chip" type="button" data-cmd="스크린샷 찍어줘">📸 스크린샷 찍어줘</button>
+    </div>
+    <p class="demo-note">🎤 마이크는 Chrome · Edge에서 무료로 동작해요 (Web Speech API, ko-KR). 안 되면 텍스트로 입력하면 돼요! · 이 데모는 <b>가상</b> 데스크톱이라 실제 내 컴퓨터를 건드리지 않아요.</p>
+  </div>
+
+  <div class="demo-grid">
+    <div class="monitor">
+      <div class="stage" id="stage">
+        <!-- 데스크톱 아이콘 -->
+        <div class="desktop-icons">
+          <button class="dicon" type="button" data-open="notepad" id="icon-notepad"><span class="di-emoji">📝</span><span class="di-name">메모장</span></button>
+          <button class="dicon" type="button" data-open="calc" id="icon-calc"><span class="di-emoji">🧮</span><span class="di-name">계산기</span></button>
+          <button class="dicon" type="button" data-open="settings" id="icon-settings"><span class="di-emoji">⚙️</span><span class="di-name">설정</span></button>
+          <button class="dicon" type="button" data-open="browser" id="icon-browser"><span class="di-emoji">🌐</span><span class="di-name">브라우저</span></button>
+          <button class="dicon" type="button" data-open="shot" id="icon-shot"><span class="di-emoji">📸</span><span class="di-name">스크린샷</span></button>
+        </div>
+
+        <!-- 메모장 -->
+        <section class="vwin" id="win-notepad" data-win="notepad" aria-label="메모장">
+          <div class="wbar">
+            <span class="wdot r"></span><span class="wdot y"></span><span class="wdot g"></span>
+            <span class="wtitle">메모장</span>
+            <button class="wclose" type="button" data-close="notepad" aria-label="메모장 닫기">✕</button>
+          </div>
+          <div class="np-menu">파일&nbsp;&nbsp;&nbsp;편집&nbsp;&nbsp;&nbsp;보기</div>
+          <div class="np-area" id="npText"></div>
+          <div class="np-status">Ln 1, Col 1&nbsp;&nbsp;·&nbsp;&nbsp;UTF-8</div>
+        </section>
+
+        <!-- 계산기 -->
+        <section class="vwin" id="win-calc" data-win="calc" aria-label="계산기">
+          <div class="wbar">
+            <span class="wdot r"></span><span class="wdot y"></span><span class="wdot g"></span>
+            <span class="wtitle">계산기</span>
+            <button class="wclose" type="button" data-close="calc" aria-label="계산기 닫기">✕</button>
+          </div>
+          <div class="calc-display" id="calcDisplay">0</div>
+          <div class="calc-grid" id="calcGrid">
+            <button class="ck fn" type="button" data-k="C">C</button>
+            <button class="ck fn" type="button" data-k="⌫">⌫</button>
+            <button class="ck fn" type="button" data-k="%">%</button>
+            <button class="ck op" type="button" data-k="÷">÷</button>
+            <button class="ck" type="button" data-k="7">7</button>
+            <button class="ck" type="button" data-k="8">8</button>
+            <button class="ck" type="button" data-k="9">9</button>
+            <button class="ck op" type="button" data-k="×">×</button>
+            <button class="ck" type="button" data-k="4">4</button>
+            <button class="ck" type="button" data-k="5">5</button>
+            <button class="ck" type="button" data-k="6">6</button>
+            <button class="ck op" type="button" data-k="−">−</button>
+            <button class="ck" type="button" data-k="1">1</button>
+            <button class="ck" type="button" data-k="2">2</button>
+            <button class="ck" type="button" data-k="3">3</button>
+            <button class="ck op" type="button" data-k="+">+</button>
+            <button class="ck zero" type="button" data-k="0">0</button>
+            <button class="ck" type="button" data-k=".">.</button>
+            <button class="ck eq" type="button" data-k="=">=</button>
+          </div>
+        </section>
+
+        <!-- 설정 -->
+        <section class="vwin" id="win-settings" data-win="settings" aria-label="설정">
+          <div class="wbar">
+            <span class="wdot r"></span><span class="wdot y"></span><span class="wdot g"></span>
+            <span class="wtitle">설정</span>
+            <button class="wclose" type="button" data-close="settings" aria-label="설정 닫기">✕</button>
+          </div>
+          <div class="set-body">
+            <h3>모양</h3>
+            <div class="set-row">
+              <div class="set-txt"><b>다크 모드</b><small>어두운 테마로 바꿔요</small></div>
+              <button class="switch" id="darkSwitch" type="button" role="switch" aria-checked="false" aria-label="다크 모드"><span></span></button>
+            </div>
+            <div class="set-row">
+              <div class="set-txt"><b>볼륨</b><small>소리 크기 60%</small></div>
+              <div class="slider-mock" aria-hidden="true"><span style="width:60%"></span></div>
+            </div>
+            <div class="set-row">
+              <div class="set-txt"><b>와이파이</b><small>연결됨</small></div>
+              <span class="pill-on">ON</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 브라우저 -->
+        <section class="vwin" id="win-browser" data-win="browser" aria-label="브라우저">
+          <div class="wbar">
+            <span class="wdot r"></span><span class="wdot y"></span><span class="wdot g"></span>
+            <span class="wtitle">브라우저</span>
+            <button class="wclose" type="button" data-close="browser" aria-label="브라우저 닫기">✕</button>
+          </div>
+          <div class="br-bar">
+            <span class="br-nav">◀ ▶ ⟳</span>
+            <div class="br-url" id="brUrl">wingtap://home</div>
+          </div>
+          <div class="br-content" id="brContent"></div>
+        </section>
+
+        <!-- 오버레이 / 커서 / 토스트 -->
+        <div class="anno-layer" id="annoLayer"></div>
+        <div class="vcursor" id="cursor" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M1.6 1.6 L22.2 10.8 L13.1 13.1 L9.7 22.2 Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="vol-hud" id="volHud"><span id="volIcon">🔊</span><div class="vol-bar"><i id="volFill" style="width:60%"></i></div><span id="volPct">60%</span></div>
+        <div class="stage-toast" id="stageToast"></div>
+        <div class="flash" id="flashLayer"></div>
+
+        <!-- 작업 표시줄 -->
+        <div class="taskbar">
+          <button class="start" id="startBtn" type="button" aria-label="시작">🪂</button>
+          <div class="task-apps" id="taskApps"></div>
+          <button class="tray" id="taskVol" type="button" aria-label="볼륨">🔊</button>
+          <div class="clock" id="clock">--:--</div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="log-panel">
+      <h4>🧾 WingTap이 한 일</h4>
+      <ol id="demoLog"></ol>
+      <div class="log-empty" id="logEmpty">아직 아무것도 안 했어요.<br>명령을 내려 보세요! 🪂</div>
+      <div class="log-foot">💡 직접 데스크톱 아이콘·창 버튼을 눌러도 돼요. 실제 앱은 이걸 <b>진짜 내 컴퓨터</b>에서 해요.</div>
+    </aside>
+  </div>
+</section>
+
+<!-- ===================== FEATURES ===================== -->
+<section id="features" class="section">
+  <div class="section-head">
+    <span class="eyebrow">✨ 이렇게 동작해요</span>
+    <h2>WingTap의 핵심만 그대로, 무료로</h2>
+    <p>화면 캡처 → AI가 좌표 결정 → 동그라미·말풍선 주석 → 실제 클릭. 귀찮은 설정 없이 하나의 파이썬 파일이면 끝나요.</p>
+  </div>
+
+  <div class="feat-grid">
+    <div class="feat-card">
+      <span class="feat-ico">👀</span>
+      <h3>화면을 직접 봐요</h3>
+      <p><code>mss</code>로 현재 모니터를 찰칵 캡처해서, 무료 Gemini Vision API에 “다음에 뭘 누를까?”를 물어요.</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ico">🎯</span>
+      <h3>0~1000 좌표 → 실제 클릭</h3>
+      <p>Gemini가 알려 준 정규화 좌표(0~1000)를 실제 해상도 픽셀로 바꿔 <code>pyautogui</code>로 클릭·입력·단축키·스크롤을 실행해요.</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ico">⭕</span>
+      <h3>동그라미 + 말풍선 주석</h3>
+      <p>누르기 직전 화면 위 투명 오버레이에 <b>초록/하늘색 동그라미</b>와 “여기를 누를게요!” 말풍선을 띄워서, 뭘 하는지 눈으로 볼 수 있어요.</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ico">🎤</span>
+      <h3>마이크도 글씨도 OK</h3>
+      <p>플로팅 바에서 <code>SpeechRecognition</code> 무료 음성 인식(한국어)이나 입력창에 글씨로 명령해요. Enter만 눌러도 실행!</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ico">🛡️</span>
+      <h3>3중 안전장치</h3>
+      <p><b>Esc 3번 연타</b>, <b>■ 중지</b> 버튼, 마우스를 화면 모서리로(<code>FAILSAFE</code>). 결제·삭제·전송 같은 민감한 동작 전에는 3초 카운트다운까지!</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ico">⚡</span>
+      <h3>API 키 없이도 돼요</h3>
+      <p>오프라인 매크로 모드로 앱 실행·유튜브/구글/네이버 검색·볼륨·스크린샷·한글 타이핑·창 전환을 바로 쓸 수 있어요.</p>
+    </div>
+  </div>
+
+  <div class="compare-wrap">
+    <table class="compare">
+      <thead>
+        <tr><th>항목</th><th>유료 AI 컴퓨터 조종사</th><th>🪂 WingTap</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>비용</td><td class="no">유료 구독</td><td class="yes">0원 (무료 Gemini API · 오프라인 매크로)</td></tr>
+        <tr><td>화면 보고 마우스·키보드 조작</td><td class="yes">O</td><td class="yes">O</td></tr>
+        <tr><td>화면 위 동그라미·말풍선 주석</td><td class="yes">O</td><td class="yes">O</td></tr>
+        <tr><td>음성·텍스트 명령</td><td class="yes">O</td><td class="yes">O</td></tr>
+        <tr><td>API 키 없이 사용</td><td class="no">X</td><td class="yes">O (오프라인 매크로 모드)</td></tr>
+        <tr><td>안전 정지</td><td>중지 버튼</td><td class="hl">Esc 3연타 + 중지 + FAILSAFE + 카운트다운</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===================== DOWNLOAD ===================== -->
+<section id="download" class="section">
+  <div class="section-head">
+    <span class="eyebrow">📥 다운로드</span>
+    <h2>무료로 바로 받아요</h2>
+    <p>모든 파일은 GitHub(<b>dot1217/wingtap</b>)에 있어요. 아래에서 미리 보고, 바로 내려받을 수도 있어요.</p>
+  </div>
+
+  <div class="dl-cta">
+    <a class="btn primary" href="https://github.com/dot1217/wingtap/archive/refs/heads/main.zip">📦 전체 ZIP 한 번에 받기</a>
+    <a class="btn ghost" href="https://github.com/dot1217/wingtap" target="_blank" rel="noopener">🐙 GitHub 저장소</a>
+    <a class="btn ghost" href="https://dot1217.github.io/wingtap/" target="_blank" rel="noopener">🌐 이 페이지 주소</a>
+  </div>
+
+  <div class="file-hub">
+    <div class="file-tabs" id="fileTabs" role="tablist"></div>
+    <div class="file-panel">
+      <div class="file-info">
+        <div><span class="fname" id="fileTitle">wingtap.py</span><span class="fdesc" id="fileDesc"></span></div>
+        <div class="file-actions">
+          <button class="mini-btn" id="copyBtn" type="button">📋 복사</button>
+          <a class="mini-btn primary" id="fileDl" href="wingtap.py" download="wingtap.py">⬇️ 다운로드</a>
+        </div>
+      </div>
+      <pre class="code-view"><code id="codeView">불러오는 중...</code></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== GUIDE ===================== -->
+<section id="guide" class="section">
+  <div class="section-head">
+    <span class="eyebrow">📖 사용법</span>
+    <h2>5분이면 끝나는 설치 가이드</h2>
+    <p>윈도우는 <b>run_windows.bat 더블클릭</b> 한 번이면 거의 다 돼요!</p>
+  </div>
+
+  <div class="guide-grid">
+    <div class="step-card">
+      <div class="step-num">1</div>
+      <div>
+        <h3>윈도우: Python 설치 🐍</h3>
+        <p><a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org/downloads</a>에서 Python 3.10 이상을 설치해요.</p>
+        <ul>
+          <li>설치 첫 화면의 <b>“Add python.exe to PATH”</b> 꼭 체크! ✅</li>
+          <li>이미 Python이 있으면 건너뛰어도 돼요.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="step-card green">
+      <div class="step-num">2</div>
+      <div>
+        <h3>파일 받기 📦</h3>
+        <p>위 <b>전체 ZIP 받기</b> 버튼을 누르고 압축을 풀어요. (또는 GitHub의 <code>Code → Download ZIP</code>)</p>
+        <ul>
+          <li>압축을 풀면 <code>run_windows.bat</code>, <code>wingtap.py</code> 등이 들어 있어요.</li>
+          <li>폴더는 아무 데나(바탕화면 등) 둬도 OK!</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="step-card amber">
+      <div class="step-num">3</div>
+      <div>
+        <h3>실행하기 ▶️</h3>
+        <p><b>윈도우:</b> <code>run_windows.bat</code>을 <b>더블클릭</b>! 처음 한 번만 가상환경(.venv)과 패키지를 자동으로 설치해요(1~3분).</p>
+        <p style="margin-top:8px"><b>맥(macOS):</b> 터미널에서 아래를 붙여넣어요.</p>
+        <pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python wingtap.py</pre>
+      </div>
+    </div>
+
+    <div class="step-card pink">
+      <div class="step-num">4</div>
+      <div>
+        <h3>무료 Gemini API 키 발급 🔑</h3>
+        <ul>
+          <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> 열기</li>
+          <li>구글 계정 로그인 → <b>Create API key</b> (신용카드 필요 없어요!)</li>
+          <li>키 복사 → 앱 바의 <b>🔑 API 키</b> 버튼에 붙여넣고 <b>저장</b></li>
+        </ul>
+        <p style="margin-top:6px">키는 내 컴퓨터 <code>~/.wingtap/config.json</code>에만 저장돼요.</p>
+      </div>
+    </div>
+
+    <div class="step-card">
+      <div class="step-num">5</div>
+      <div>
+        <h3>말해 보기 🗣️</h3>
+        <p>화면 아래 <b>WingTap 바</b>에서 🎤 마이크를 누르거나 입력창에 적고 <b>▶ 실행</b>!</p>
+        <ul>
+          <li>“크롬 열고 유튜브에서 로블록스 검색해줘”</li>
+          <li>“메모장 열어서 숙제라고 적어줘”</li>
+          <li>“계산기 열어서 12 곱하기 3 계산해줘”</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="step-card green">
+      <div class="step-num">6</div>
+      <div>
+        <h3>API 키 없이: 매크로 모드 ⚡</h3>
+        <p>모드를 <b>⚡ 오프라인 매크로</b>로 바꾸면 키 없이도 바로 돼요.</p>
+        <div class="cmd-chips">
+          <span>메모장 열어줘</span><span>계산기 켜줘</span><span>크롬 열어줘</span>
+          <span>유튜브에서 로블록스 검색해줘</span><span>구글에서 날씨 검색해줘</span>
+          <span>메모장에 숙제 적어줘</span><span>볼륨 올려줘</span><span>스크린샷 찍어줘</span>
+          <span>창 전환</span><span>창 닫아줘</span><span>몇 시야</span><span>타이핑해줘 안녕</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== FAQ ===================== -->
+<section id="faq" class="section">
+  <div class="section-head">
+    <span class="eyebrow">💬 FAQ</span>
+    <h2>궁금한 것들</h2>
+  </div>
+  <div class="faq">
+    <details open>
+      <summary>정말 0원이에요?</summary>
+      <p>네! 앱은 <b>무료 오픈소스</b>이고, AI 모드는 신용카드 없이 구글 계정으로 발급하는 <b>무료 Gemini API</b>를 써요. API 키조차 없으면 <b>오프라인 매크로 모드</b>로 앱 실행·검색·볼륨·스크린샷·타이핑을 쓸 수 있어요. 무료 등급에는 분당 요청 한도가 있어서, 가끔 “잠깐 한도를 넘었어요”가 나올 수 있어요.</p>
+    </details>
+    <details>
+      <summary>신용카드 없이 정말 API 키를 만들 수 있나요?</summary>
+      <p>네. <b>Google AI Studio</b>(aistudio.google.com/apikey)에서 구글 계정으로 로그인하고 <b>Create API key</b>를 누르면 바로 무료 키가 만들어져요. 결제 정보를 넣는 화면이 없어요. (키는 비밀번호처럼 아무에게도 보여 주지 마세요!)</p>
+    </details>
+    <details>
+      <summary>다른 유료 AI 조종사랑 뭐가 달라요?</summary>
+      <p>핵심 경험은 같아요: <b>화면을 보고 → 동그라미·말풍선으로 알려 주고 → 마우스·키보드로 실제 조작</b>. 다만 WingTap(윙탭)은 유료 서비스와 무관한 개인용 무료 프로젝트라서, AI 두뇌로 Gemini를 쓰고 한국어 매크로 모드와 3초 안전 카운트다운을 더했어요.</p>
+    </details>
+    <details>
+      <summary>실수로 엉뚱한 걸 누르면 어떡해요?</summary>
+      <p>언제든 <b>■ 중지</b> 버튼, <b>Esc 3번 연타</b>, <b>마우스를 화면 모서리로 확 밀기</b> 중 하나로 즉시 멈춰요. 결제·구매·송금·삭제·전송·비밀번호 입력 같은 민감한 동작은 <b>3초 카운트다운</b> 뒤에만 실행되고, <b>확인 모드</b>를 켜면 모든 동작 앞에 3초 카운트다운을 해요. 그리고 누르기 직전 항상 동그라미로 어디를 누를지 보여 줘요.</p>
+    </details>
+    <details>
+      <summary>맥에서도 되나요?</summary>
+      <p>네! 터미널에서 가상환경을 만들고 <code>pip install -r requirements.txt</code> 후 <code>python wingtap.py</code>로 실행해요. 처음에 <b>화면 기록 · 접근성 · 마이크</b> 권한을 시스템 설정에서 허용해 주세요. (자세한 건 README.md에 있어요.)</p>
+    </details>
+    <details>
+      <summary>이 페이지의 라이브 데모가 내 컴퓨터를 조종하나요?</summary>
+      <p>아니요! 라이브 데모는 브라우저 안의 <b>가상 데스크톱 시뮬레이터</b>예요. 커서·동그라미·창들 모두 가상이에요. 진짜 내 컴퓨터를 조종하려면 위에서 <code>wingtap.py</code>를 내려받아 실행하면 돼요.</p>
+    </details>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="foot-brand">🪂 WingTap <b>윙탭</b></div>
+  <div>말하면 화면을 보고, 동그라미로 알려 주고, 직접 눌러 주는 무료 AI 컴퓨터 조종사</div>
+  <div class="foot-links">
+    <a href="https://github.com/dot1217/wingtap" target="_blank" rel="noopener">GitHub 저장소</a>
+    <a href="https://dot1217.github.io/wingtap/" target="_blank" rel="noopener">GitHub Pages</a>
+    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 Gemini API 키</a>
+    <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 다운로드</a>
+  </div>
+  <div>© 2026 dot1217 · WingTap(윙탭)은 유료 서비스와 무관한 무료 프로젝트예요. Gemini API 이용에는 Google 약관이 적용돼요.</div>
+</footer>
+
+<script>
+/* ============================================================
+   유틸
+============================================================ */
+const $  = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ============================================================
+   가상 데스크톱 상태
+============================================================ */
+const stage     = $('#stage');
+const annoLayer = $('#annoLayer');
+const cursorEl  = $('#cursor');
+const logEl     = $('#demoLog');
+const logEmpty  = $('#logEmpty');
+
+let busy = false;
+let zTop = 10;
+let darkOn = false;
+let volLevel = 60;
+let volMuted = false;
+let currentAnno = null;
+let currentCard = null;
+const cursorPos = { x: 300, y: 240 };
+
+const apps = {
+  notepad:  { win: $('#win-notepad'),  icon: $('#icon-notepad'),  open:false, emoji:'📝', title:'메모장' },
+  calc:     { win: $('#win-calc'),     icon: $('#icon-calc'),     open:false, emoji:'🧮', title:'계산기' },
+  settings: { win: $('#win-settings'), icon: $('#icon-settings'), open:false, emoji:'⚙️', title:'설정' },
+  browser:  { win: $('#win-browser'),  icon: $('#icon-browser'),  open:false, emoji:'🌐', title:'브라우저' },
+};
+const appOrder = ['notepad','calc','settings','browser'];
+
+/* ============================================================
+   커서 / 주석
+============================================================ */
+function setCursor(x, y){
+  cursorPos.x = x; cursorPos.y = y;
+  cursorEl.style.transform = `translate(${x}px, ${y}px)`;
+}
+function centerOf(el){
+  const r = el.getBoundingClientRect();
+  const s = stage.getBoundingClientRect();
+  return { x: r.left - s.left + r.width/2, y: r.top - s.top + r.height/2 };
+}
+function moveCursor(tx, ty, dur=620){
+  return new Promise(resolve => {
+    const sx = cursorPos.x, sy = cursorPos.y, t0 = performance.now();
+    function step(now){
+      const p = Math.min(1, (now - t0) / dur);
+      const e = p < .5 ? 4*p*p*p : 1 - Math.pow(-2*p + 2, 3) / 2;
+      setCursor(sx + (tx - sx) * e, sy + (ty - sy) * e);
+      if(p < 1) requestAnimationFrame(step); else resolve();
+    }
+    requestAnimationFrame(step);
+  });
+}
+function rippleAt(x, y){
+  const el = document.createElement('div');
+  el.className = 'ripple';
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  annoLayer.appendChild(el);
+  setTimeout(() => el.remove(), 620);
+}
+function showAnnotation(x, y, text, color='green'){
+  if(currentAnno){ currentAnno.remove(); currentAnno = null; }
+  const el = document.createElement('div');
+  el.className = 'anno ' + color;
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.innerHTML = `<div class="anno-ring"></div><div class="anno-ring delay"></div><div class="anno-dot"></div><div class="anno-bubble">${esc(text)}</div>`;
+  annoLayer.appendChild(el);
+  const bubble = el.querySelector('.anno-bubble');
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+  let bx = 60, by = -(bh + 58), tail = 'tail-left';
+  if(x + 60 + bw > sw - 8){ bx = -(bw + 60); tail = 'tail-right'; }
+  if(x + bx < 8) bx = Math.max(8 - x, Math.min(sw - bw - 8 - x, -(bw/2) + 20));
+  if(y + by < 8){ by = 58; tail = 'tail-top'; }
+  if(y + by + bh > sh - 6) by = Math.max(8 - y, (sh - bh - 8) - y);
+  bubble.style.left = bx + 'px';
+  bubble.style.top = by + 'px';
+  bubble.classList.add(tail);
+  currentAnno = el;
+  return el;
+}
+function fadeAnnotation(delay=0){
+  if(!currentAnno) return;
+  const el = currentAnno; currentAnno = null;
+  setTimeout(() => {
+    el.style.transition = 'opacity .24s ease, transform .24s ease';
+    el.style.opacity = '0';
+    el.style.transform = 'scale(.88)';
+    setTimeout(() => el.remove(), 260);
+  }, delay);
+}
+function clearAnnotations(){
+  annoLayer.innerHTML = '';
+  currentAnno = null; currentCard = null;
+}
+function showCard(text, color='sky', hold=2400){
+  return new Promise(resolve => {
+    if(currentCard){ currentCard.remove(); currentCard = null; }
+    const el = document.createElement('div');
+    el.className = 'card-bubble ' + color;
+    el.innerHTML = esc(text).replace(/\n/g, '<br>');
+    annoLayer.appendChild(el);
+    currentCard = el;
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => { el.remove(); if(currentCard === el) currentCard = null; resolve(); }, 250);
+    }, hold);
+  });
+}
+function stageToast(msg){
+  const t = $('#stageToast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(stageToast._t);
+  stageToast._t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+/* ============================================================
+   로그
+============================================================ */
+function addLog(text){
+  logEmpty.style.display = 'none';
+  const li = document.createElement('li');
+  li.innerHTML = `<span>${esc(text)}</span>`;
+  logEl.appendChild(li);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function clearLog(){
+  logEl.innerHTML = '';
+  logEmpty.style.display = '';
+}
+
+/* ============================================================
+   창 관리
+============================================================ */
+/* z-index: 작업 표시줄(40)보다 항상 아래에 머물도록 11~36 사이를 순환 */
+function bumpZ(winEl){
+  zTop = (zTop >= 36 ? 11 : zTop + 1);
+  winEl.style.zIndex = zTop;
+}
+function focusApp(name){
+  const a = apps[name];
+  if(a && a.open) bumpZ(a.win);
+}
+async function openApp(name, opts={}){
+  const a = apps[name];
+  if(!a) return;
+  if(!a.open){
+    a.win.classList.add('open');
+    bumpZ(a.win);
+    a.open = true;
+    renderTaskbar();
+    if(!opts.instant) await sleep(340);
+  } else {
+    focusApp(name);
+  }
+}
+function closeApp(name){
+  const a = apps[name];
+  if(!a || !a.open) return;
+  a.win.classList.remove('open');
+  a.open = false;
+  renderTaskbar();
+}
+function topOpenApp(){
+  let best = null, z = -1;
+  for(const name of appOrder){
+    const a = apps[name];
+    if(a.open && parseInt(a.win.style.zIndex || 0) > z){ z = parseInt(a.win.style.zIndex); best = name; }
+  }
+  return best;
+}
+function renderTaskbar(){
+  const host = $('#taskApps');
+  host.innerHTML = '';
+  for(const name of appOrder){
+    const a = apps[name];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'task-icon' + (a.open ? ' running' : '');
+    b.title = a.title;
+    b.innerHTML = a.emoji;
+    b.addEventListener('click', async () => {
+      if(busy) return;
+      if(a.open) focusApp(name);
+      else await openApp(name, {instant:true});
+    });
+    host.appendChild(b);
+  }
+}
+
+/* 수동 조작: 아이콘 / 닫기 / 창 포커스 / 스위치 / 계산기 */
+document.addEventListener('click', e => {
+  const ic = e.target.closest('[data-open]');
+  if(ic){
+    const name = ic.dataset.open;
+    if(name === 'shot'){ manualScreenshot(); return; }
+    if(busy) return;
+    if(apps[name].open) focusApp(name); else openApp(name, {instant:true});
+    return;
+  }
+  const cl = e.target.closest('[data-close]');
+  if(cl){
+    if(busy) return;
+    closeApp(cl.dataset.close);
+    return;
+  }
+  const win = e.target.closest('.vwin');
+  if(win && !busy){ const name = win.dataset.win; if(name && apps[name] && apps[name].open) focusApp(name); }
+}, true);
+
+function setDark(on){
+  darkOn = on;
+  stage.classList.toggle('dark', on);
+  const sw = $('#darkSwitch');
+  if(sw) sw.setAttribute('aria-checked', on ? 'true' : 'false');
+}
+$('#darkSwitch').addEventListener('click', () => { if(!busy) setDark(!darkOn); });
+
+/* ============================================================
+   계산기
+============================================================ */
+const calcDisplay = $('#calcDisplay');
+const calcGrid = $('#calcGrid');
+let calcExpr = '', calcPrev = '0', calcJustEq = false;
+
+function formatNum(n){
+  if(!isFinite(n)) return '오류';
+  const r = Math.round(n * 1e9) / 1e9;
+  return String(r);
+}
+function evalExpr(expr){
+  if(!expr) return null;
+  const tokens = [];
+  let i = 0;
+  while(i < expr.length){
+    const ch = expr[i];
+    if(/[0-9.]/.test(ch)){
+      let j = i;
+      while(j < expr.length && /[0-9.]/.test(expr[j])) j++;
+      let num = parseFloat(expr.slice(i, j));
+      if(isNaN(num)) return null;
+      i = j;
+      if(expr[i] === '%'){ num = num / 100; i++; }
+      tokens.push({t:'num', v:num});
+    } else if('+-−×÷*/'.includes(ch)){
+      let op = ch;
+      if(op === '*') op = '×';
+      if(op === '/') op = '÷';
+      tokens.push({t:'op', v:op});
+      i++;
+    } else { i++; }
+  }
+  if(tokens.length && tokens[tokens.length-1].t === 'op') tokens.pop();
+  if(!tokens.length) return null;
+  // 1차: × ÷
+  const pass1 = [tokens[0]];
+  for(let k = 1; k < tokens.length; k += 2){
+    const op = tokens[k], right = tokens[k+1];
+    if(!right || op.t !== 'op') break;
+    if(op.v === '×' || op.v === '÷'){
+      const left = pass1.pop();
+      if(!left || left.t !== 'num' || right.t !== 'num') return null;
+      const v = op.v === '×' ? left.v * right.v : (right.v === 0 ? NaN : left.v / right.v);
+      pass1.push({t:'num', v});
+    } else {
+      pass1.push(op, right);
+    }
+  }
+  // 2차: + −
+  let acc = pass1[0];
+  if(!acc || acc.t !== 'num') return null;
+  let val = acc.v;
+  for(let k = 1; k < pass1.length; k += 2){
+    const op = pass1[k], right = pass1[k+1];
+    if(!op || !right || right.t !== 'num') return null;
+    val = op.v === '+' ? val + right.v : val - right.v;
+  }
+  return val;
+}
+function renderCalcDisplay(){
+  if(calcJustEq){ calcDisplay.textContent = calcPrev; return; }
+  calcDisplay.textContent = calcExpr ? calcExpr : '0';
+}
+function pressCalc(k){
+  if(k === 'C'){ calcExpr = ''; calcPrev = '0'; calcJustEq = false; renderCalcDisplay(); return; }
+  if(k === '⌫'){ calcJustEq = false; calcExpr = calcExpr.slice(0, -1); renderCalcDisplay(); return; }
+  if(k === '='){
+    if(!calcExpr) return;
+    const r = evalExpr(calcExpr);
+    if(r === null || isNaN(r)){ calcPrev = '오류'; }
+    else { calcPrev = formatNum(r); calcExpr = calcPrev; }
+    calcJustEq = true;
+    renderCalcDisplay();
+    return;
+  }
+  if(/[0-9.]/.test(k)){
+    if(calcJustEq){ calcExpr = ''; calcJustEq = false; }
+    calcExpr += k;
+    renderCalcDisplay();
+    return;
+  }
+  if('+−×÷%'.includes(k)){
+    calcJustEq = false;
+    calcExpr += k;
+    renderCalcDisplay();
+    return;
+  }
+}
+calcGrid.addEventListener('click', e => {
+  const b = e.target.closest('[data-k]');
+  if(b && !busy){ pressCalc(b.dataset.k); }
+});
+function resetCalc(){ calcExpr = ''; calcPrev = '0'; calcJustEq = false; renderCalcDisplay(); }
+
+/* ============================================================
+   브라우저 (가상)
+============================================================ */
+const brContent = $('#brContent');
+const brUrl = $('#brUrl');
+
+function renderYouTube(q){
+  const query = (q || '').trim();
+  const vids = query ? [
+    [`${query} 완전 정복! 초보자도 5분 만에 따라 하는 방법`, '튜브스타', '조회수 128만 · 3일 전', '12:48', 'linear-gradient(135deg,#ef4444,#f97316)'],
+    [`${query} 신작 업데이트 총정리 (2026 최신)`, '게임알림', '조회수 54만 · 2주 전', '08:21', 'linear-gradient(135deg,#8b5cf6,#ec4899)'],
+    [`${query} 1시간 모음 🎧 지칠 때 듣는 플레이리스트`, '루프뮤직', '조회수 302만 · 1달 전', '1:02:11', 'linear-gradient(135deg,#0ea5e9,#22d3ee)'],
+    [`${query} 최고의 순간 TOP 10`, '숏박스TV', '조회수 87만 · 5일 전', '15:07', 'linear-gradient(135deg,#22c55e,#84cc16)'],
+  ] : [
+    ['로블록스 신작 2026 총정리 🔥', '게임알림', '조회수 210만 · 1일 전', '14:02', 'linear-gradient(135deg,#8b5cf6,#ec4899)'],
+    ['겨울방학 브이로그 ❄️ 눈 오는 날의 하루', '일상기록', '조회수 12만 · 2일 전', '09:31', 'linear-gradient(135deg,#38bdf8,#818cf8)'],
+    ['AI가 만든 노래 들어 보기 🎵', '뮤직룸', '조회수 8.4만 · 3주 전', '03:56', 'linear-gradient(135deg,#22c55e,#0ea5e9)'],
+    ['드럼 초보 탈출! 30일 연습 루틴', '드럼스쿨', '조회수 45만 · 2달 전', '18:44', 'linear-gradient(135deg,#f43f5e,#f59e0b)'],
+  ];
+  brContent.innerHTML = `
+    <div class="yt">
+      <div class="yt-head">
+        <span class="yt-logo">▶ YouTube</span>
+        <div class="br-search-input ${query ? '' : 'empty'}">${query ? esc(query) : '검색'}</div>
+      </div>
+      <div class="yt-list">
+        ${vids.map(v => `
+          <div class="yt-item">
+            <div class="yt-thumb" style="background:${v[4]}"><span class="yt-dur">${v[3]}</span></div>
+            <div class="yt-meta">
+              <div class="yt-title">${esc(v[0])}</div>
+              <div class="yt-sub">${esc(v[1])}</div>
+              <div class="yt-sub">${esc(v[2])}</div>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function hl(text, q){
+  const e = esc(text);
+  if(!q) return e;
+  const eq = esc(q);
+  return e.split(eq).join(`<em>${eq}</em>`);
+}
+
+function renderGoogle(q){
+  const query = (q || '').trim();
+  if(!query){
+    brContent.innerHTML = `
+      <div class="gg"><div class="gg-home">
+        <div class="gg-logo">Google</div>
+        <div class="br-search-input empty">검색어를 입력하세요</div>
+        <div class="gg-btns"><span>Google 검색</span><span>I'm Feeling Lucky</span></div>
+      </div></div>`;
+    return;
+  }
+  const items = [
+    [`${query} - 나무위키`, `namu.wiki › wiki › ${query}`, `${query}에 대한 설명, 역사, 특징, 관련 정보를 정리한 문서예요.`],
+    [`${query} 최신 소식 모음 - 블로그`, `blog.example.com › ${query}`, `${query} 관련 최신 정보와 후기를 한눈에 볼 수 있어요.`],
+    [`${query} 완벽 정리 (2026 업데이트)`, `guide.example.com › ${query}`, `${query}를 처음 접하는 분들을 위한 단계별 가이드와 꿀팁을 소개해요.`],
+    [`${query} 관련 영상 - YouTube`, `youtube.com › results`, `${query} 검색 결과 영상 모음. 인기 영상부터 최신 영상까지!`],
+  ];
+  brContent.innerHTML = `
+    <div class="gg">
+      <div class="gg-top">
+        <div class="gg-logo small">Google</div>
+        <div class="br-search-input">${esc(query)}</div>
+      </div>
+      <div class="gg-results">
+        ${items.map(it => `
+          <div class="gg-item">
+            <div class="gg-url">${esc(it[1])}</div>
+            <div class="gg-title">${hl(it[0], query)}</div>
+            <div class="gg-snip">${esc(it[2])}</div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function renderNaver(q){
+  const query = (q || '').trim();
+  const items = query ? [
+    [`${query} : 네이버 통합검색`, `${query}와 관련된 뉴스, 블로그, 카페, 영상 정보를 모았어요.`],
+    [`${query} 최신 정보 - 블로그`, `${query}에 대해 사람들이 공유한 최신 후기와 팁을 확인해 보세요.`],
+    [`${query} 인기 영상 모음`, `${query} 관련 인기 영상과 쇼츠를 한곳에서 볼 수 있어요.`],
+  ] : [
+    ['오늘의 주요 뉴스', '오늘 하루 가장 많이 본 뉴스를 모았어요.'],
+    ['날씨 · 생활 정보', '내일 날씨와 미세먼지 정보를 확인해 보세요.'],
+    ['인기 검색어', '지금 사람들이 많이 찾는 검색어예요.'],
+  ];
+  brContent.innerHTML = `
+    <div class="nv">
+      <div class="nv-head">
+        <span class="nv-logo">NAVER</span>
+        <div class="br-search-input ${query ? '' : 'empty'}">${query ? esc(query) : '검색어를 입력하세요'}</div>
+      </div>
+      <div class="nv-list">
+        ${items.map(it => `
+          <div class="nv-item">
+            <div class="nv-title">${hl(it[0], query)}</div>
+            <div class="nv-snip">${esc(it[1])}</div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function renderBrowserHome(){
+  brContent.innerHTML = `
+    <div class="br-home">
+      <div class="br-home-title">어디로 갈까요? 🌐</div>
+      <div class="br-tiles">
+        <button class="br-tile yt" type="button" data-go="youtube">▶<span>YouTube</span></button>
+        <button class="br-tile gg" type="button" data-go="google">G<span>Google</span></button>
+        <button class="br-tile nv" type="button" data-go="naver">N<span>Naver</span></button>
+      </div>
+      <div class="br-home-sub">데모에서는 유튜브 · 구글 · 네이버 검색을 해 볼 수 있어요.</div>
+    </div>`;
+}
+
+const ENGINES = {
+  youtube: {
+    name: '유튜브',
+    render: q => { renderYouTube(q); brUrl.textContent = 'youtube.com/results?search_query=' + encodeURIComponent(q || ''); },
+  },
+  google: {
+    name: '구글',
+    render: q => { renderGoogle(q); brUrl.textContent = q ? 'google.com/search?q=' + encodeURIComponent(q) : 'google.com'; },
+  },
+  naver: {
+    name: '네이버',
+    render: q => { renderNaver(q); brUrl.textContent = q ? 'search.naver.com/search.naver?query=' + encodeURIComponent(q) : 'naver.com'; },
+  },
+};
+
+brContent.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if(go && !busy){
+    const eng = go.dataset.go;
+    if(ENGINES[eng]) ENGINES[eng].render('');
+  }
+});
+
+/* ============================================================
+   데모 프리미티브 (log + 커서 + 주석 + 클릭)
+============================================================ */
+async function tapAt(pt, text, color='green', after){
+  addLog(text);
+  showAnnotation(pt.x, pt.y, text, color);
+  await moveCursor(pt.x, pt.y, 600);
+  await sleep(480);
+  cursorEl.classList.add('clicking');
+  rippleAt(pt.x, pt.y);
+  await sleep(230);
+  cursorEl.classList.remove('clicking');
+  if(after) await after();
+  fadeAnnotation(120);
+  await sleep(280);
+}
+
+async function doDarkMode(on){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(320);
+  if(!apps.settings.open){
+    const pt = centerOf(apps.settings.icon);
+    await tapAt(pt, '설정 아이콘을 누를게요!', 'green', async () => { await openApp('settings'); });
+  } else {
+    focusApp('settings');
+  }
+  const sw = $('#darkSwitch');
+  const pt2 = centerOf(sw);
+  const label = on ? '다크 모드 스위치를 켤게요!' : '라이트 모드로 바꿀게요!';
+  await tapAt(pt2, label, 'green', async () => {
+    if(darkOn !== on) setDark(on);
+    await sleep(280);
+  });
+  addLog(on ? '다크 모드가 켜졌어요 🌙' : '라이트 모드로 돌아왔어요 ☀️');
+  await showCard(on ? '다크 모드 ON! 🌙 오늘도 눈 편하게!' : '라이트 모드 ON! ☀️', 'sky', 1700);
+}
+
+function parseArith(t){
+  let s = ' ' + t + ' ';
+  const before = s;
+  s = s.replace(/더하기|플러스/g, '+').replace(/빼기|마이너스|빼면/g, '−')
+       .replace(/곱하기|곱해|곱하면/g, '×').replace(/나누기|나눠|나누면/g, '÷');
+  s = s.replace(/계산기(로|에서|를|좀|에)?/g, ' ').replace(/계산해\s*줘|계산해|계산|결과|알려\s*줘|얼마야|얼마|해\s*줘|해줘/g, ' ');
+  s = s.replace(/[^0-9+\-−×÷. ]/g, ' ');
+  const m = s.match(/\d+(?:\.\d+)?(?:\s*[+\-−×÷]\s*\d+(?:\.\d+)?)+/);
+  if(!m) return null;
+  return m[0].replace(/\s+/g, '').replace(/−/g, '-').replace(/\*/g, '×');
+}
+
+function prettyExpr(e){ return e.replace(/×/g, ' × ').replace(/÷/g, ' ÷ ').replace(/\+/g, ' + ').replace(/-/g, ' − '); }
+
+async function doCalculator(t, expr){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(300);
+  if(!apps.calc.open){
+    const pt = centerOf(apps.calc.icon);
+    await tapAt(pt, '계산기 아이콘을 누를게요!', 'green', async () => { await openApp('calc'); });
+  } else focusApp('calc');
+  await sleep(150);
+  resetCalc();
+  if(!expr){
+    addLog('계산기를 열었어요 🧮');
+    await showCard('계산기 열었어요! 🧮 “계산기로 12 곱하기 3 계산해줘” 처럼 계산도 시켜 봐요.', 'sky', 1700);
+    return;
+  }
+  const keys = [...expr.split(''), '='];
+  addLog(`계산하는 중... ${prettyExpr(expr)} 🧮`);
+  for(const k of keys){
+    // − 입력은 내부적으로 − 버튼 사용
+    const btn = calcGrid.querySelector(`[data-k="${k === '-' ? '−' : k}"]`);
+    if(!btn) continue;
+    const pt = centerOf(btn);
+    showAnnotation(pt.x, pt.y, k === '=' ? '정답! =' : `‘${k}’ 누를게요!`, 'green');
+    await moveCursor(pt.x, pt.y, 260);
+    await sleep(150);
+    rippleAt(pt.x, pt.y);
+    pressCalc(k === '-' ? '−' : k);
+    await sleep(160);
+    fadeAnnotation(0);
+    await sleep(60);
+  }
+  await sleep(200);
+  const result = calcDisplay.textContent;
+  addLog(`${prettyExpr(expr)} = ${result} 🎉`);
+  const dp = centerOf(calcDisplay);
+  showAnnotation(dp.x, dp.y, `정답은 ${result}! ✨`, 'sky');
+  await moveCursor(dp.x, dp.y, 320);
+  await sleep(1250);
+  fadeAnnotation(120);
+  await sleep(220);
+}
+
+function extractQuery(text, keywordRe){
+  let s = text.replace(keywordRe, ' ').trim();
+  s = s.replace(/^(에서|으로|로|에|좀)\s+/, '');
+  s = s.replace(/(검색해\s*줘|검색해|검색|찾아\s*줘|찾아|틀어\s*줘|틀어|들려\s*줘|들려|보여\s*줘|보여|재생해\s*줘|재생|켜\s*줘|켜|열어\s*줘|열어|해\s*줘|해)\s*$/, '').trim();
+  s = s.replace(/\s*(에서|으로|로|에|좀)\s*$/, '');
+  return s.replace(/\s+/g, ' ').trim().replace(/^['"“”‘’]+|['"“”‘’]+$/g, '');
+}
+
+async function doSearch(engine, q){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(300);
+  const eng = ENGINES[engine];
+  q = (q || '').trim();
+  if(!apps.browser.open){
+    const pt = centerOf(apps.browser.icon);
+    await tapAt(pt, '브라우저 아이콘을 누를게요!', 'green', async () => { await openApp('browser'); });
+  } else focusApp('browser');
+  await sleep(150);
+  eng.render(q);
+  await sleep(250);
+  const inputEl = brContent.querySelector('.br-search-input');
+  if(q && inputEl){
+    const pt = centerOf(inputEl);
+    const label = `${eng.name}에 ‘${q}’ 검색어를 입력했어요!`;
+    addLog(label);
+    showAnnotation(pt.x, pt.y, label, 'green');
+    await moveCursor(pt.x, pt.y, 520);
+    await sleep(620);
+    rippleAt(pt.x, pt.y);
+    fadeAnnotation(120);
+    await sleep(220);
+    addLog(`${eng.name}에서 ‘${q}’ 검색 결과를 열었어요! 🔎`);
+    await showCard(`${eng.name}에서 ‘${q}’ 검색 완료! ✨`, 'sky', 1500);
+  } else {
+    addLog(`${eng.name}를 열었어요!`);
+    await showCard(`${eng.name}를 열었어요! 🌐`, 'sky', 1400);
+  }
+}
+
+function extractNotepadContent(text){
+  const q = text.match(/["“'‘](.+?)["”'’]/);
+  if(q) return q[1];
+  const m = text.match(/메모장(?:에다가|에다|에|으로)?\s*(.+?)\s*(?:라고|이라고)?\s*(?:써|적어|입력|타이핑|작성)\s*(?:줘|해|놔)?$/);
+  if(m && m[1].trim()) return m[1].trim();
+  const m2 = text.match(/(?:타이핑|입력)\s*(?:해\s*줘|해)?\s*[:：]?\s*(.+)$/);
+  if(m2 && m2[1].trim()) return m2[1].trim().replace(/^['"“”‘’]+|['"“”‘’]+$/g, '');
+  return null;
+}
+
+async function typeIntoNotepad(str){
+  const npArea = $('#npText');
+  for(const ch of str){
+    npArea.textContent += ch;
+    await sleep(85);
+  }
+}
+
+async function doNotepad(text){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(300);
+  const content = extractNotepadContent(text);
+  if(!apps.notepad.open){
+    const pt = centerOf(apps.notepad.icon);
+    await tapAt(pt, '메모장 아이콘을 누를게요!', 'green', async () => { await openApp('notepad'); });
+  } else focusApp('notepad');
+  await sleep(150);
+  if(!content){
+    addLog('메모장을 열었어요 📝');
+    await showCard('메모장을 열었어요! 📝 “메모장에 숙제 적어줘”처럼 말하면 글씨도 써 줘요.', 'sky', 1800);
+    return;
+  }
+  const npArea = $('#npText');
+  npArea.textContent = '';
+  const pt = centerOf(npArea);
+  pt.x = pt.x - npArea.clientWidth * 0.22;
+  pt.y = pt.y - npArea.clientHeight * 0.24;
+  const label = `여기에 ‘${content}’라고 적을게요!`;
+  addLog(label);
+  showAnnotation(pt.x, pt.y, label, 'green');
+  await moveCursor(pt.x, pt.y, 600);
+  await sleep(460);
+  rippleAt(pt.x, pt.y);
+  focusApp('notepad');
+  await sleep(200);
+  fadeAnnotation(80);
+  addLog(`메모장에 ‘${content}’ 입력 중 ⌨️`);
+  await typeIntoNotepad(content);
+  await sleep(220);
+  addLog('메모장에 다 적었어요 📝');
+  await showCard(`메모장에 ‘${content}’라고 적었어요! ✨`, 'sky', 1600);
+}
+
+async function doBrowserHome(){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(300);
+  if(!apps.browser.open){
+    const pt = centerOf(apps.browser.icon);
+    await tapAt(pt, '브라우저 아이콘을 누를게요!', 'green', async () => { await openApp('browser'); });
+  } else focusApp('browser');
+  await sleep(120);
+  renderBrowserHome();
+  brUrl.textContent = 'wingtap://home';
+  addLog('브라우저를 열었어요 🌐');
+  await showCard('브라우저를 열었어요! 🌐 유튜브·구글·네이버를 검색해 봐요.', 'sky', 1500);
+}
+
+async function doVolume(t){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(280);
+  let mode = 'up';
+  if(/(음소거|뮤트|mute|꺼|끄)/.test(t)) mode = 'mute';
+  else if(/(내려|줄여|낮춰|작게|다운)/.test(t)) mode = 'down';
+  const label = mode === 'mute' ? (volMuted ? '음소거를 풀게요! 🔊' : '소리를 음소거할게요! 🔇')
+              : mode === 'up' ? '볼륨을 키울게요! 🔊' : '볼륨을 줄일게요! 🔉';
+  const pt = centerOf($('#taskVol'));
+  await tapAt(pt, label, 'green', async () => {
+    if(mode === 'mute'){ volMuted = !volMuted; }
+    else { volMuted = false; volLevel = Math.max(0, Math.min(100, volLevel + (mode === 'up' ? 15 : -15))); }
+    updateVolHud();
+    await sleep(1100);
+  });
+  addLog(mode === 'mute' ? (volMuted ? '음소거했어요 🔇' : '음소거를 풀었어요 🔊') : `볼륨 ${volLevel}% ${mode === 'up' ? '🔊' : '🔉'}`);
+  await showCard(mode === 'mute' ? (volMuted ? '음소거 ON 🔇' : '음소거 OFF 🔊') : `볼륨 ${volLevel}% ${mode === 'up' ? '🔊' : '🔉'}`, 'sky', 1300);
+}
+
+let volHudTimer = null;
+function updateVolHud(){
+  const hud = $('#volHud');
+  const lvl = volMuted ? 0 : volLevel;
+  $('#volIcon').textContent = volMuted ? '🔇' : (volLevel === 0 ? '🔇' : volLevel < 40 ? '🔉' : '🔊');
+  $('#volFill').style.width = lvl + '%';
+  $('#volPct').textContent = volMuted ? '음소거' : volLevel + '%';
+  $('#taskVol').textContent = volMuted ? '🔇' : (volLevel < 40 ? '🔉' : '🔊');
+  hud.classList.add('show');
+  clearTimeout(volHudTimer);
+  volHudTimer = setTimeout(() => hud.classList.remove('show'), 1500);
+}
+
+async function doScreenshot(){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(280);
+  const pt = centerOf($('#icon-shot'));
+  await tapAt(pt, '화면을 캡처할게요! 📸', 'green', async () => {
+    const fl = $('#flashLayer');
+    fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+    await sleep(480);
+  });
+  addLog('바탕화면에 wingtap_screenshot 저장 완료! 🖼️');
+  await showCard('스크린샷을 바탕화면에 저장했어요! 📸✨', 'sky', 1500);
+}
+
+async function doSwitchWindow(){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(280);
+  const openList = appOrder.filter(n => apps[n].open);
+  if(!openList.length){
+    addLog('열린 창이 없어요');
+    await showCard('열린 창이 없어요! 먼저 메모장이나 계산기를 열어 봐요.', 'amber', 1500);
+    return;
+  }
+  openList.sort((a, b) => parseInt(apps[a].win.style.zIndex || 0) - parseInt(apps[b].win.style.zIndex || 0));
+  const next = openList[0];
+  focusApp(next);
+  await sleep(60);
+  const bar = apps[next].win.querySelector('.wbar');
+  const pt = centerOf(bar);
+  await tapAt({x: pt.x - 40, y: pt.y}, `‘${apps[next].title}’ 창으로 바꿀게요! 🔁`, 'green');
+  addLog(`‘${apps[next].title}’ 창으로 전환했어요! 🔁`);
+  await showCard(`‘${apps[next].title}’ 창으로 바꿨어요! 🔁`, 'sky', 1200);
+}
+
+async function doMinimizeAll(){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(280);
+  const openList = appOrder.filter(n => apps[n].open);
+  if(!openList.length){
+    await showCard('이미 바탕화면이 깨끗해요! ✨', 'sky', 1300);
+    return;
+  }
+  const pt = centerOf($('#startBtn'));
+  await tapAt(pt, '모든 창을 숨겨서 바탕화면을 보여줄게요! 🖥️', 'green', async () => {
+    for(const n of openList) closeApp(n);
+    await sleep(220);
+  });
+  addLog('바탕화면을 보여줬어요 🖥️');
+  await showCard('바탕화면을 보여줬어요! 🖥️', 'sky', 1200);
+}
+
+async function doCloseWindow(t){
+  addLog('화면을 살펴봤어요 👀');
+  await sleep(280);
+  let target = null;
+  if(/메모장|노트|메모/.test(t)) target = 'notepad';
+  else if(/계산기/.test(t)) target = 'calc';
+  else if(/설정/.test(t)) target = 'settings';
+  else if(/브라우저|유튜브|구글|네이버|크롬/.test(t)) target = 'browser';
+  if(!target || !apps[target].open) target = topOpenApp();
+  if(!target){
+    addLog('닫을 창이 없어요');
+    await showCard('닫을 창이 없어요! 😅', 'amber', 1300);
+    return;
+  }
+  const closeBtn = apps[target].win.querySelector('.wclose');
+  const pt = centerOf(closeBtn);
+  await tapAt(pt, `‘${apps[target].title}’ 창을 닫을게요!`, 'amber', async () => { closeApp(target); await sleep(200); });
+  addLog(`‘${apps[target].title}’ 창을 닫았어요 🪟`);
+  await showCard(`‘${apps[target].title}’ 창을 닫았어요! 🪟`, 'sky', 1100);
+}
+
+function manualScreenshot(){
+  if(busy) return;
+  const fl = $('#flashLayer');
+  fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+  stageToast('📸 스크린샷을 바탕화면에 저장했어요! (가상)');
+}
+
+/* ============================================================
+   명령 라우터
+============================================================ */
+async function route(text){
+  const t = text.toLowerCase().replace(/\s+/g, ' ').trim();
+
+  // 0) 인사 / 도움말
+  if(/(안녕|하이|반가워|hello|hi)/.test(t) && !/(열어|켜|검색|써|적어)/.test(t)){
+    addLog('말 걸어 줘서 고마워요! 🪂');
+    await showCard('안녕! 뭐든 시켜 봐요 🪂 아래 칩을 눌러도 돼요!', 'sky', 1700);
+    return;
+  }
+  if(/(뭐\s*할\s*수\s*있|무엇을\s*할|도와줘|사용법|기능|뭐\s*해)/.test(t) && !/(열어|켜|검색)/.test(t)){
+    addLog('할 수 있는 일을 알려 줄게요 📋');
+    await showCard('다크모드 · 계산기 · 메모장 글쓰기 · 유튜브/구글/네이버 검색 · 볼륨 · 스크린샷 · 창 전환/닫기 를 해요!', 'sky', 2600);
+    return;
+  }
+
+  // 1) 다크모드 / 라이트모드
+  if(/(다크\s*모드|다크로|어둡게|밤\s*모드|다크)/.test(t)){
+    const on = !/(꺼|해제|풀|라이트|밝게|끄|off|취소)/.test(t);
+    await doDarkMode(on);
+    return;
+  }
+  if(/(라이트\s*모드|라이트로|밝게|라이트)/.test(t)){
+    await doDarkMode(false);
+    return;
+  }
+
+  // 2) 창 관리 (닫기/전환/최소화)
+  if(/(창\s*닫아|창\s*닫|닫아\s*줘|닫아줘|닫기|꺼\s*줘|꺼줘)/.test(t)){
+    await doCloseWindow(text);
+    return;
+  }
+  if(/(창\s*전환|다른\s*창|창\s*바꿔|다음\s*창)/.test(t)){
+    await doSwitchWindow();
+    return;
+  }
+  if(/(바탕\s*화면|최소화|다\s*숨겨|모두\s*닫아|정리해\s*줘|숨겨\s*줘)/.test(t)){
+    await doMinimizeAll();
+    return;
+  }
+
+  // 3) 스크린샷
+  if(/(스크린샷|화면\s*캡처|캡처|화면\s*찍)/.test(t)){
+    await doScreenshot();
+    return;
+  }
+
+  // 4) 볼륨
+  if(/(볼륨|소리|음량|음소거|뮤트|mute)/.test(t)){
+    await doVolume(t);
+    return;
+  }
+
+  // 5) 계산기 / 산수
+  const expr = parseArith(t);
+  if(/(계산기|계산|얼마|더하기|빼기|곱하기|나누기|플러스|마이너스)/.test(t) || expr){
+    await doCalculator(t, expr);
+    return;
+  }
+
+  // 6) 크롬/브라우저 일반 열기 (검색 엔진 이름이 없을 때)
+  if(/(브라우저|크롬|인터넷|웹\s*열어|웹\s*켜)/.test(t) && !/(유튜브|youtube|구글|google|네이버|naver)/.test(t)){
+    await doBrowserHome();
+    return;
+  }
+
+  // 7) 검색: 유튜브 / 구글 / 네이버
+  if(/(유튜브|youtube)/.test(t)){
+    const q = extractQuery(text, /(유튜브|youtube)\s*(에서|로|에)?/i);
+    await doSearch('youtube', q);
+    return;
+  }
+  if(/(구글|google)/.test(t)){
+    const q = extractQuery(text, /(구글|google)\s*(에서|로|에)?/i);
+    await doSearch('google', q);
+    return;
+  }
+  if(/(네이버|naver)/.test(t)){
+    const q = extractQuery(text, /(네이버|naver)\s*(에서|로|에)?/i);
+    await doSearch('naver', q);
+    return;
+  }
+
+  // 8) 메모장 / 메모 / 타이핑
+  if(/(메모장|노트패드|노트|메모|적어|써\s*줘|써줘|타이핑|입력해)/.test(t)){
+    await doNotepad(text);
+    return;
+  }
+
+  // 9) 검색 일반
+  if(/(검색|찾아)/.test(t)){
+    const q = extractQuery(text, /(검색해\s*줘|검색해|검색|찾아\s*줘|찾아)/);
+    await doSearch('google', q || text.replace(/(검색해\s*줘|검색해|검색|찾아\s*줘|찾아|줘)/g, '').trim());
+    return;
+  }
+
+  // 10) 모르는 명령
+  addLog('이 명령은 데모가 아직 몰라요 🤔');
+  await showCard('데모는 아직 이 명령을 몰라요! 😅\n“다크모드 켜줘”, “계산기로 12 곱하기 3 계산해줘”, “유튜브에서 로블록스 검색해줘”처럼 해 봐요.\n실제 앱의 Gemini 모드는 뭐든 해요! ✨', 'amber', 3200);
+}
+
+/* ============================================================
+   명령 실행기
+============================================================ */
+function setBusy(on){
+  busy = on;
+  $('#runBtn').disabled = on;
+  $('#runBtn').textContent = on ? '움직이는 중...' : '▶ 실행';
+  ['#micBtn'].forEach(s => { const b = $(s); if(b) b.disabled = on; });
+}
+
+async function executeCommand(raw){
+  const text = (raw || '').trim();
+  if(!text) return;
+  if(busy){ stageToast('아직 움직이는 중이에요! 잠시만요 ⏳'); return; }
+  setBusy(true);
+  clearLog();
+  clearAnnotations();
+  addLog(`“${text}”`);
+  await sleep(260);
+  try {
+    await route(text);
+  } catch(err){
+    console.error(err);
+    addLog('문제가 생겼어요: ' + err.message);
+    await showCard('앗, 데모에서 문제가 생겼어요 😅 다시 해 볼까요?', 'amber', 1800);
+  }
+  await sleep(700);
+  fadeAnnotation();
+  await sleep(240);
+  setBusy(false);
+  $('#demoInput').value = '';
+  $('#demoInput').focus();
+}
+
+/* 입력 / 칩 / 보내기 */
+$('#runBtn').addEventListener('click', () => executeCommand($('#demoInput').value));
+$('#demoInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); executeCommand($('#demoInput').value); } });
+$('#quickChips').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if(!chip) return;
+  $('#demoInput').value = chip.dataset.cmd;
+  executeCommand(chip.dataset.cmd);
+});
+
+/* ============================================================
+   마이크 (Web Speech API, ko-KR)
+============================================================ */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let listening = false, recog = null, pendingVoiceRun = false;
+const micBtn = $('#micBtn'), micLabel = $('#micLabel'), micIco = $('#micIco');
+
+function resetMic(){
+  listening = false;
+  micBtn.classList.remove('listening');
+  micIco.textContent = '🎤';
+  micLabel.textContent = '마이크';
+}
+if(!SR){
+  micBtn.title = '이 브라우저는 음성 인식을 지원하지 않아요. Chrome/Edge에서 써 보세요!';
+}
+micBtn.addEventListener('click', () => {
+  if(busy){ stageToast('아직 움직이는 중이에요! 잠시만요 ⏳'); return; }
+  if(!SR){
+    stageToast('이 브라우저는 음성 인식을 지원하지 않아요. 텍스트로 입력해 주세요!');
+    return;
+  }
+  if(listening && recog){ try{ recog.stop(); }catch(e){} return; }
+  recog = new SR();
+  recog.lang = 'ko-KR';
+  recog.interimResults = true;
+  recog.continuous = false;
+  recog.maxAlternatives = 1;
+  pendingVoiceRun = true;
+  recog.onstart = () => {
+    listening = true;
+    micBtn.classList.add('listening');
+    micIco.textContent = '🔴';
+    micLabel.textContent = '듣는 중...';
+    $('#demoInput').value = '';
+    stageToast('🎤 말해 주세요! 예) “다크모드 켜줘”');
+  };
+  recog.onresult = e => {
+    let txt = '';
+    for(let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    $('#demoInput').value = txt;
+  };
+  recog.onerror = e => {
+    pendingVoiceRun = false;
+    resetMic();
+    if(e.error === 'not-allowed' || e.error === 'service-not-allowed') stageToast('마이크 권한이 필요해요! 주소창 옆 자물쇠에서 마이크를 허용해 주세요.');
+    else if(e.error === 'no-speech') stageToast('아무 소리도 못 들었어요. 다시 말해 볼까요?');
+    else if(e.error === 'network') stageToast('음성 인식 서버에 연결하지 못했어요. 텍스트로 입력해 주세요.');
+    else stageToast('음성 인식 오류: ' + e.error + ' — 텍스트로 입력해 주세요.');
+  };
+  recog.onend = () => {
+    resetMic();
+    const v = $('#demoInput').value.trim();
+    if(pendingVoiceRun && v){
+      pendingVoiceRun = false;
+      executeCommand(v);
+    }
+    pendingVoiceRun = false;
+  };
+  try { recog.start(); }
+  catch(e){ pendingVoiceRun = false; resetMic(); stageToast('마이크를 시작하지 못했어요. 다시 눌러 보세요.'); }
+});
+
+/* ============================================================
+   시계 / 초기화
+============================================================ */
+function updateClock(){
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const el = $('#clock');
+  if(el) el.textContent = `${hh}:${mm}`;
+}
+updateClock();
+setInterval(updateClock, 15000);
+
+function initStage(){
+  setCursor(Math.round(stage.clientWidth * 0.46), Math.round(stage.clientHeight * 0.56));
+  renderTaskbar();
+  renderBrowserHome();
+  brUrl.textContent = 'wingtap://home';
+}
+window.addEventListener('resize', () => {
+  setCursor(cursorPos.x, cursorPos.y);
+});
+initStage();
+
+/* ============================================================
+   파일 탭 / 다운로드 허브
+============================================================ */
+const FILES = [
+  { name: 'wingtap.py', emoji: '🐍', desc: '앱 본체 · Python + tkinter · Gemini Vision + pyautogui' },
+  { name: 'run_windows.bat', emoji: '🪟', desc: '윈도우에서 더블클릭하면 자동 설치 후 실행' },
+  { name: 'requirements.txt', emoji: '📦', desc: 'pyautogui · mss · Pillow · SpeechRecognition · PyAudio' },
+  { name: 'README.md', emoji: '📖', desc: '설치 · 무료 API 키 발급 · 사용법 · 매크로 명령어 전체 안내' },
+];
+const fileTabs = $('#fileTabs');
+const codeView = $('#codeView');
+const codeCache = {};
+let activeFile = FILES[0].name;
+
+function renderFileTabs(){
+  fileTabs.innerHTML = '';
+  for(const f of FILES){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'file-tab' + (f.name === activeFile ? ' active' : '');
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', f.name === activeFile ? 'true' : 'false');
+    b.textContent = f.emoji + ' ' + f.name;
+    b.addEventListener('click', () => selectFile(f.name));
+    fileTabs.appendChild(b);
+  }
+}
+
+async function selectFile(name){
+  activeFile = name;
+  renderFileTabs();
+  const f = FILES.find(x => x.name === name);
+  $('#fileTitle').textContent = f.emoji + ' ' + f.name;
+  $('#fileDesc').textContent = f.desc;
+  const dl = $('#fileDl');
+  dl.href = name;
+  dl.setAttribute('download', name);
+  codeView.textContent = '불러오는 중...';
+  if(!codeCache[name]){
+    try {
+      const res = await fetch(name, { cache: 'no-store' });
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      codeCache[name] = await res.text();
+    } catch(err){
+      codeView.textContent = '미리보기를 불러오지 못했어요.\n오른쪽 위의 [⬇️ 다운로드] 버튼으로 받아 주세요!';
+      return;
+    }
+  }
+  codeView.textContent = codeCache[name];
+}
+
+$('#copyBtn').addEventListener('click', async () => {
+  try {
+    if(!codeCache[activeFile]){
+      const res = await fetch(activeFile);
+      codeCache[activeFile] = await res.text();
+    }
+    await navigator.clipboard.writeText(codeCache[activeFile]);
+    const b = $('#copyBtn');
+    b.textContent = '✅ 복사됨!';
+    setTimeout(() => { b.textContent = '📋 복사'; }, 1400);
+  } catch(err){
+    const b = $('#copyBtn');
+    b.textContent = '복사 실패 — 다운로드로!';
+    setTimeout(() => { b.textContent = '📋 복사'; }, 1600);
+  }
+});
+
+renderFileTabs();
+selectFile(FILES[0].name);
+</script>
+</body>
+</html>
