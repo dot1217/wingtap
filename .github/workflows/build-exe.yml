@@ -52,20 +52,22 @@ jobs:
       - name: Create GitHub Release with WingTap.exe
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.${{ github.run_number }}
-          name: "WingTap Desktop v1.3 (build ${{ github.run_number }})"
+          tag_name: v1.4.${{ github.run_number }}
+          name: "WingTap Desktop v1.4 (build ${{ github.run_number }})"
           body: |
             🪽 **WingTap (PC용)** — 0원 무료 AI 컴퓨터 조종사 (Windows)
 
             아래 `WingTap.exe` 파일을 내려받아 더블클릭하면 바로 실행돼요. (Python 설치 불필요)
 
+            - ⚡ **Groq API 자동 지원**: API 키가 `gsk_…` 로 시작하면 자동으로 Groq(`api.groq.com/openai/v1/chat/completions`, `Authorization: Bearer`)을 사용해요. 화면 분석(비전)은 `qwen/qwen3.8-27b`(이미지 `data:image/jpeg;base64,…`), 텍스트는 `openai/gpt-oss-120b`
+            - 🔑 **Gemini 키 그대로 지원**: `AIza…` / `AQ.…` 키는 기존 Gemini(`x-goog-api-key` 헤더)를 그대로 사용해요
+            - 🧩 **JSON 파서 보강**: AI가 코드블록(```json)이나 앞뒤 설명을 붙여도 JSON 액션을 안정적으로 추출
             - 🎯 **AI 전용 커서**: 클릭·드래그·이동 시 화면 위로 빛나는 화살표 커서가 부드럽게 날아가고 클릭 리플이 퍼져요
             - 💬 **Muse 스타일 UI**: 왼쪽 사이드바 + 💬 채팅 & 조종 / 📜 기억 & 기록 / ⚙️ 설정 탭, 상단·하단 플로팅 미니바
             - 🔁 **연속 명령(멀티스텝)**: AI 모드는 done일 때까지 최대 8단계, 기본 모드는 "해서·하고·다음에·그리고·," 복합 명령을 순서대로 실행
             - 🧠 **로컬 기억(~/.wingtap/memory.json)**: 성공한 명령과 사용자 별칭을 저장해 재활용
-            - 🔑 **AQ.… 무료 Gemini 키 지원**: `x-goog-api-key` 헤더로 전송
             - 🛑 Esc 3번 연타 · 모서리로 마우스 · ■ 중지 = 즉시 정지
 
-            무료 Gemini API 키는 <https://aistudio.google.com/apikey> 에서 발급받아 ⚙️ 설정 탭에 넣으면 돼요!
+            무료 Gemini API 키는 <https://aistudio.google.com/apikey>, 무료 Groq API 키는 <https://console.groq.com> 에서 발급받아 ⚙️ 설정 탭에 넣으면 돼요!
           files: dist/WingTap.exe
           fail_on_unmatched_files: true
