@@ -9,8 +9,8 @@ WingTap (윙탭) - 무료 AI 컴퓨터 조종사
 두 가지 모드:
   (1) AI 모드        - 무료 API 키만 있으면 화면을 캡처(mss) → AI Vision에 질문 → 0~1000 좌표/동작(JSON) 수신
                         → pyautogui로 실제 클릭·입력·단축키·스크롤 실행.
-                        API 키가 gsk_… 로 시작하면 Groq(qwen/qwen3.8-27b 비전, openai/gpt-oss-120b 텍스트),
-                        AIza… / AQ.… 로 시작하면 기존 Gemini를 자동으로 사용해요.
+                        API 키가 gsk_… → Groq(qwen/qwen3.8-27b 비전, openai/gpt-oss-120b 텍스트), sk-or-… → OpenRouter,
+                        sk-… → OpenAI(gpt-4o-mini), AIza… / AQ.… → Gemini를 자동으로 사용해요.
   (2) 매크로(오프라인) 모드 - API 키 없이도 앱 실행·웹 검색·볼륨·스크린샷·타이핑·창 전환 등.
 
 안전장치:
@@ -61,14 +61,42 @@ if IS_WIN:
 APP_NAME = "WingTap"
 APP_DIR = Path.home() / ".wingtap"
 CONFIG_PATH = APP_DIR / "config.json"
-DEFAULT_MODEL = "gemini-2.5-flash"
-MODEL_CHOICES = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+DEFAULT_MODEL = "gemini-3.8-flash"
+# 2026년 12월 Google AI Studio 현역 안정(Stable) 모델 — 404(종료)면 이 순서로 자동 폴백
+GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+MODEL_CHOICES = list(GEMINI_FALLBACK_MODELS)
+# 2026-12-01 종료된 gemini-2.5-flash 등 구세대 모델 — config.json 로드 시 자동 마이그레이션
+RETIRED_GEMINI_MODELS = {
+    "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro",
+    "gemini-2.0-flash", "gemini-2.0-flash-lite",
+    "gemini-1.5-flash", "gemini-1.5-flash-8b", "gemini-1.5-pro",
+}
 
-# Groq (무료 키가 gsk_... 로 시작) — OpenAI 호환 Chat Completions API
+# OpenAI 호환 Chat Completions API를 쓰는 엔진들 — 키 접두사로 자동 선택
+# Groq (무료 키가 gsk_... 로 시작)
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
 GROQ_TEXT_MODEL = "openai/gpt-oss-120b"
 GROQ_TEXT_FALLBACK_MODELS = ["llama-3.3-70b-versatile"]
+
+# OpenRouter (sk-or-... 로 시작) — 비전·텍스트 모두 Gemini Flash, 무료 모델로 폴백
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_VISION_MODELS = [
+    "google/gemini-2.5-flash",
+    "qwen/qwen3-vl-8b-instruct:free",
+    "openai/gpt-4o-mini",
+]
+OPENROUTER_TEXT_MODELS = [
+    "google/gemini-2.5-flash",
+    "openai/gpt-4o-mini",
+    "qwen/qwen3-vl-8b-instruct:free",
+]
+
+# OpenAI (sk-... 로 시작, sk-or-·sk-ant- 제외)
+OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_VISION_MODEL = "gpt-4o-mini"
+OPENAI_TEXT_MODEL = "gpt-4o-mini"
+OPENAI_TEXT_FALLBACK_MODELS = ["gpt-4.1-mini"]
 
 # 색상 팔레트
 BG = "#0b1220"
@@ -120,12 +148,38 @@ except Exception:  # pragma: no cover
 # ---------------------------------------------------------------------------
 # 설정 / 유틸
 # ---------------------------------------------------------------------------
+def is_retired_model(model) -> bool:
+    """종료된 구모델(gemini-2.5-flash·gemini-2.0-flash 등)인지 판단한다."""
+    m = str(model or "").strip().lower()
+    if not m:
+        return True
+    if m in MODEL_CHOICES:
+        return False
+    if m in RETIRED_GEMINI_MODELS:
+        return True
+    # gemini-1.x / gemini-2.x 처럼 구세대 번호면 종료된 모델로 본다.
+    return bool(re.match(r"^gemini-[12](?:[.\-]|$)", m))
+
+
+def migrate_config_model(cfg: dict) -> bool:
+    """설정에 구모델이 저장돼 있으면 최신 기본 모델(gemini-3.8-flash)로 바꾼다."""
+    if not isinstance(cfg, dict):
+        return False
+    if "model" in cfg and is_retired_model(cfg.get("model")):
+        cfg["model"] = DEFAULT_MODEL
+        return True
+    return False
+
+
 def load_config() -> dict:
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
     except Exception:
         return {}
+    if migrate_config_model(data):
+        save_config(data)  # 구모델 → gemini-3.8-flash 자동 마이그레이션 저장
+    return data
 
 
 def save_config(cfg: dict) -> None:
@@ -360,13 +414,69 @@ def is_groq_key(api_key: str) -> bool:
     return str(api_key or "").strip().startswith("gsk_")
 
 
+def is_openrouter_key(api_key: str) -> bool:
+    """sk-or- 로 시작하는 키는 OpenRouter API 키로 자동 인식한다."""
+    return str(api_key or "").strip().startswith("sk-or-")
+
+
+def is_openai_key(api_key: str) -> bool:
+    """sk- 로 시작하는 키(OpenRouter sk-or- · Anthropic sk-ant- 제외)는 OpenAI API 키로 인식한다."""
+    k = str(api_key or "").strip()
+    return k.startswith("sk-") and not k.startswith("sk-or-") and not k.startswith("sk-ant-")
+
+
+def is_openai_compat_key(api_key: str) -> bool:
+    """OpenAI 호환 Chat Completions API(Groq · OpenRouter · OpenAI) 키인지 판단."""
+    return is_groq_key(api_key) or is_openrouter_key(api_key) or is_openai_key(api_key)
+
+
 def api_engine(api_key: str) -> str:
-    """키 접두사로 어느 AI 엔진을 쓸지 정한다. (gsk_ → Groq, 그 외 → Gemini)"""
-    return "Groq" if is_groq_key(api_key) else "Gemini"
+    """키 접두사로 어느 AI 엔진을 쓸지 정한다.
+    (gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외(AIza…/AQ.…) → Gemini)"""
+    if is_groq_key(api_key):
+        return "Groq"
+    if is_openrouter_key(api_key):
+        return "OpenRouter"
+    if is_openai_key(api_key):
+        return "OpenAI"
+    return "Gemini"
+
+
+def _openai_compat_config(api_key: str) -> dict:
+    """OpenAI 호환 엔진별 URL·모델 목록(폴백 포함)·추가 헤더를 돌려준다."""
+    engine = api_engine(api_key)
+    if engine == "Groq":
+        return {
+            "name": "Groq",
+            "url": GROQ_API_URL,
+            "vision_models": [GROQ_VISION_MODEL],
+            "text_models": [GROQ_TEXT_MODEL] + GROQ_TEXT_FALLBACK_MODELS,
+            "extra_headers": {},
+            "json_mode": True,
+        }
+    if engine == "OpenRouter":
+        return {
+            "name": "OpenRouter",
+            "url": OPENROUTER_API_URL,
+            "vision_models": list(OPENROUTER_VISION_MODELS),
+            "text_models": list(OPENROUTER_TEXT_MODELS),
+            "extra_headers": {"HTTP-Referer": "https://dot1217.github.io/wingtap/", "X-Title": "WingTap"},
+            "json_mode": False,
+        }
+    if engine == "OpenAI":
+        return {
+            "name": "OpenAI",
+            "url": OPENAI_API_URL,
+            "vision_models": [OPENAI_VISION_MODEL],
+            "text_models": [OPENAI_TEXT_MODEL] + OPENAI_TEXT_FALLBACK_MODELS,
+            "extra_headers": {},
+            "json_mode": True,
+        }
+    return {}
 
 
 def _image_data_url(image_bytes: bytes) -> str:
-    """Groq image_url 에 넣을 data URL. 가능하면 JPEG로 바꿔 용량을 줄인다."""
+    """이미지 image_url 에 넣을 data URL. 가능하면 JPEG로 바꿔 용량을 줄인다."""
     if image_bytes[:3] == b"\xff\xd8\xff":
         mime = "image/jpeg"
     elif Image is None:
@@ -385,15 +495,19 @@ def _image_data_url(image_bytes: bytes) -> str:
     return f"data:{mime};base64,{base64.b64encode(image_bytes).decode('ascii')}"
 
 
-def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
-             model: str | None = None, json_mode: bool | None = None) -> str:
-    """Groq Chat Completions 호출. 이미지가 있으면 비전 모델(qwen), 없으면 텍스트 모델(gpt-oss)."""
+def ask_openai_compat(api_key: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
+                      model: str | None = None, json_mode: bool | None = None) -> str:
+    """Groq · OpenRouter · OpenAI 공통 Chat Completions 호출. 실패(종료 모델·한도)하면 다음 모델로 폴백."""
+    cfg = _openai_compat_config(api_key)
+    if not cfg:
+        raise RuntimeError("OpenAI 호환 API 키가 아니에요.")
+    name = cfg["name"]
     if model:
         models = [model]
     elif image_png:
-        models = [GROQ_VISION_MODEL]
+        models = list(cfg["vision_models"])
     else:
-        models = [GROQ_TEXT_MODEL] + GROQ_TEXT_FALLBACK_MODELS
+        models = list(cfg["text_models"])
     if json_mode is None:
         json_mode = bool(image_png)
     last_error = None
@@ -411,13 +525,15 @@ def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout:
             "temperature": 0.1 if image_png else 0.3,
             "max_completion_tokens": 2048 if image_png else 1500,
         }
-        if json_mode:
+        if json_mode and cfg.get("json_mode"):
             payload["response_format"] = {"type": "json_object"}
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"}
+        headers.update(cfg.get("extra_headers") or {})
         req = urllib.request.Request(
-            GROQ_API_URL,
+            cfg["url"],
             data=json.dumps(payload).encode("utf-8"),
             method="POST",
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -429,18 +545,23 @@ def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout:
             except Exception:
                 pass
             low = detail.lower()
-            model_missing = any(k in low for k in ("model_not_found", "does not exist", "not found", "decommissioned", "no longer supported"))
+            model_missing = any(k in low for k in (
+                "model_not_found", "does not exist", "not found", "decommissioned",
+                "no longer supported", "not a valid model",
+            ))
             if e.code in (400, 404) and model_missing:
-                last_error = RuntimeError(f"Groq 모델 '{m}'을(를) 찾지 못했어요. [{detail[:160]}]")
+                last_error = RuntimeError(f"{name} 모델 '{m}'을(를) 찾지 못했어요. [{detail[:160]}]")
+                continue
+            if e.code == 402:
+                last_error = RuntimeError(f"{name} 크레딧이 부족해 다음 모델로 다시 시도해요. [{detail[:160]}]")
+                continue
+            if e.code == 429:
+                last_error = RuntimeError(f"{name} 사용 한도를 잠깐 넘었어요. 잠시 뒤에 다시 시도해 주세요. [{detail[:160]}]")
                 continue
             if e.code in (400, 401, 403):
                 hint = "API 키가 올바르지 않거나 권한이 없어요. ⚙ API 키에서 다시 확인해 주세요."
-            elif e.code == 429:
-                hint = "Groq 무료 사용 한도를 잠깐 넘었어요. 잠시 뒤에 다시 시도해 주세요."
-            elif e.code == 404:
-                hint = f"Groq 모델 '{m}'을(를) 찾지 못했어요."
             else:
-                hint = f"Groq 서버 오류({e.code})가 났어요."
+                hint = f"{name} 서버 오류({e.code})가 났어요."
             raise RuntimeError(f"{hint} [{detail[:160]}]")
         except urllib.error.URLError as e:
             raise RuntimeError(f"인터넷에 연결하지 못했어요: {e.reason}")
@@ -453,22 +574,45 @@ def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout:
             text = (text or "").strip()
             if not text:
                 reason = choice.get("finish_reason", "UNKNOWN")
-                raise RuntimeError(f"Groq가 빈 답을 보냈어요 (finish_reason={reason}). 다시 시도해 주세요.")
+                raise RuntimeError(f"{name}가 빈 답을 보냈어요 (finish_reason={reason}). 다시 시도해 주세요.")
             return text
         except (KeyError, IndexError, TypeError):
-            raise RuntimeError("Groq 응답 형식이 예상과 달라요. 다시 시도해 주세요.")
-    raise last_error or RuntimeError("Groq 모델을 찾지 못했어요.")
+            raise RuntimeError(f"{name} 응답 형식이 예상과 달라요. 다시 시도해 주세요.")
+    raise last_error or RuntimeError(f"{name} 모델을 찾지 못했어요.")
+
+
+def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
+             model: str | None = None, json_mode: bool | None = None) -> str:
+    """Groq Chat Completions 호출. 이미지가 있으면 비전 모델(qwen), 없으면 텍스트 모델(gpt-oss)."""
+    return ask_openai_compat(api_key, prompt, image_png=image_png, timeout=timeout, model=model, json_mode=json_mode)
 
 
 def ask_ai(api_key: str, model: str, prompt: str, image_png: bytes | None = None, timeout: int = 90) -> str:
-    """API 키 접두사로 엔진을 자동 선택: gsk_… → Groq, AIza…/AQ.… → Gemini."""
-    if is_groq_key(api_key):
-        return ask_groq(api_key, prompt, image_png=image_png, timeout=timeout)
+    """API 키 접두사로 엔진을 자동 선택: gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외 → Gemini."""
+    if is_openai_compat_key(api_key):
+        return ask_openai_compat(api_key, prompt, image_png=image_png, timeout=timeout)
     return ask_gemini(api_key, model, prompt, image_png or b"", timeout=timeout)
 
 
+def _gemini_model_candidates(model: str) -> list:
+    """요청 모델 → 404(종료·없음)면 gemini-3.8-flash → 3.6-flash → 3.5-flash-lite 순으로 폴백."""
+    m = str(model or "").strip() or DEFAULT_MODEL
+    if m in GEMINI_FALLBACK_MODELS:
+        return GEMINI_FALLBACK_MODELS[GEMINI_FALLBACK_MODELS.index(m):]
+    return [m] + [x for x in GEMINI_FALLBACK_MODELS if x != m]
+
+
+def _is_gemini_model_missing(code: int, detail: str) -> bool:
+    """Gemini 404(모델 없음/종료) 또는 400의 모델 관련 오류인지 판단."""
+    if code == 404:
+        return True
+    if code != 400:
+        return False
+    low = (detail or "").lower()
+    return any(k in low for k in ("not found", "not supported", "decommissioned", "no longer", "deprecated", "invalid model"))
+
+
 def ask_gemini(api_key: str, model: str, prompt: str, image_png: bytes = b"", timeout: int = 90) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     parts = []
     if image_png:
         parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(image_png).decode("ascii")}})
@@ -483,33 +627,44 @@ def ask_gemini(api_key: str, model: str, prompt: str, image_png: bytes = b"", ti
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
     }
     data_bytes = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data_bytes,
-        method="POST",
-        headers={"Content-Type": "application/json", "x-goog-api-key": api_key.strip()},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-            data = json.loads(raw)
-    except urllib.error.HTTPError as e:
-        detail = ""
+    last_error = None
+    data = None
+    for m in _gemini_model_candidates(model):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=data_bytes,
+            method="POST",
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key.strip()},
+        )
         try:
-            detail = e.read().decode("utf-8", "replace")[:400]
-        except Exception:
-            pass
-        if e.code in (400, 401, 403):
-            hint = "API 키가 올바르지 않거나 권한이 없어요. ⚙ API 키에서 다시 확인해 주세요."
-        elif e.code == 429:
-            hint = "무료 사용 한도를 잠깐 넘었어요. 1분쯤 뒤에 다시 시도해 주세요."
-        elif e.code == 404:
-            hint = "모델 이름을 찾지 못했어요. ⚙ API 키에서 모델을 gemini-2.5-flash로 바꿔 보세요."
-        else:
-            hint = f"Gemini 서버 오류({e.code})가 났어요."
-        raise RuntimeError(f"{hint} [{detail[:160]}]")
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"인터넷에 연결하지 못했어요: {e.reason}")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+                data = json.loads(raw)
+            break
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:400]
+            except Exception:
+                pass
+            if _is_gemini_model_missing(e.code, detail):
+                last_error = RuntimeError(
+                    f"모델 '{m}'을(를) 찾지 못했어요(종료되었을 수 있어요). "
+                    f"⚙ API 키에서 모델을 {DEFAULT_MODEL}로 바꿔 보세요. [{detail[:160]}]"
+                )
+                continue
+            if e.code in (400, 401, 403):
+                hint = "API 키가 올바르지 않거나 권한이 없어요. ⚙ API 키에서 다시 확인해 주세요."
+            elif e.code == 429:
+                hint = "무료 사용 한도를 잠깐 넘었어요. 1분쯤 뒤에 다시 시도해 주세요."
+            else:
+                hint = f"Gemini 서버 오류({e.code})가 났어요."
+            raise RuntimeError(f"{hint} [{detail[:160]}]")
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"인터넷에 연결하지 못했어요: {e.reason}")
+    else:
+        raise last_error or RuntimeError("모델 이름을 찾지 못했어요.")
 
     try:
         cand = data["candidates"][0]
@@ -1257,6 +1412,8 @@ class WingTapApp:
         self.cfg = load_config()
         for k, v in DEFAULT_CFG.items():
             self.cfg.setdefault(k, v)
+        if migrate_config_model(self.cfg):
+            save_config(self.cfg)
         self.mem = load_memory()
         self.stop_event = threading.Event()
         self.busy = False
@@ -1501,12 +1658,13 @@ class WingTapApp:
                 tk.Label(f, text=sub, bg="#0d1626", fg=MUTED, font=kfont(8, False), justify="left", wraplength=660).pack(anchor="w", pady=(2, 4))
             return f
 
-        # 1) 무료 AI API 키 (Gemini · Groq)
+        # 1) AI API 키 (Gemini · Groq · OpenRouter · OpenAI)
         c1 = card(
-            "🔑 무료 AI API 키 (Gemini · Groq)",
+            "🔑 무료 AI API 키 (Gemini · Groq · OpenRouter · OpenAI)",
             "Gemini: aistudio.google.com/apikey 에서 무료 발급 (AIza… / AQ.…)\n"
             "Groq: console.groq.com 에서 무료 발급 (gsk_…, 신용카드 X)\n"
-            "gsk_ 로 시작하면 Groq, 그 외는 Gemini로 자동 연결돼요. 키는 ~/.wingtap/config.json 에만 저장됩니다.",
+            "OpenRouter: openrouter.ai/keys (sk-or-…) · OpenAI: platform.openai.com/api-keys (sk-…)\n"
+            "gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외(AIza…/AQ.…) → Gemini로 자동 연결돼요. 키는 ~/.wingtap/config.json 에만 저장됩니다.",
         )
         r1 = tk.Frame(c1, bg="#0d1626")
         r1.pack(fill="x", pady=(4, 2))
@@ -1521,7 +1679,7 @@ class WingTapApp:
         r2.pack(fill="x", pady=(6, 0))
         tk.Label(r2, text="Gemini 모델", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
         self.model_var = tk.StringVar(value=self.cfg.get("model", DEFAULT_MODEL))
-        combo = ttk.Combobox(r2, textvariable=self.model_var, values=MODEL_CHOICES, state="readonly", font=kfont(9, False), width=22)
+        combo = ttk.Combobox(r2, textvariable=self.model_var, values=MODEL_CHOICES, state="normal", font=kfont(9, False), width=22)
         combo.pack(side="left", padx=(6, 10))
         tk.Button(r2, text="💾 키·모델 저장", command=self.save_key_from_settings, bg=GREEN, fg="#052e16", relief="flat", font=kfont(9, True), padx=12, pady=4, cursor="hand2", bd=0).pack(side="left")
         self.key_status_lbl = tk.Label(c1, text="", bg="#0d1626", fg=MUTED, font=kfont(8, False))
@@ -1533,7 +1691,7 @@ class WingTapApp:
         self.mode_var = tk.StringVar(value=self.cfg.get("mode", "auto"))
         for val, label in (
             ("auto", "🤖 자동 (키가 있으면 AI, 없으면 기본)"),
-            ("ai", "✨ AI 모드 (Gemini 또는 Groq — 화면을 보고 최대 8단계)"),
+            ("ai", "✨ AI 모드 (Gemini · Groq · OpenRouter · OpenAI — 화면을 보고 최대 8단계)"),
             ("macro", "⚡ 기본(오프라인) 모드 (키 없이 0원)"),
         ):
             tk.Radiobutton(
@@ -1843,7 +2001,12 @@ class WingTapApp:
             key = self.cfg.get("gemini_api_key", "").strip()
             if key:
                 engine = api_engine(key)
-                extra = " · 비전 qwen/qwen3.8-27b · 텍스트 gpt-oss-120b" if engine == "Groq" else ""
+                extra = {
+                    "Groq": " · 비전 qwen/qwen3.8-27b · 텍스트 gpt-oss-120b",
+                    "OpenRouter": " · 비전/텍스트 google/gemini-2.5-flash → 무료 qwen3-vl-8b:free 폴백",
+                    "OpenAI": f" · {OPENAI_TEXT_MODEL}",
+                    "Gemini": f" · {self.cfg.get('model', DEFAULT_MODEL)}",
+                }.get(engine, "")
                 self.key_status_lbl.configure(text=f"✅ 키 저장됨 ({key[:6]}…{key[-4:]}) · 엔진: {engine}{extra} · AI 모드 사용 가능", fg=GREEN)
             else:
                 self.key_status_lbl.configure(text="저장된 키 없음 · 지금은 0원 기본(오프라인) 모드로 동작해요", fg=AMBER)
@@ -1862,10 +2025,14 @@ class WingTapApp:
                 self.set_status("키를 지웠어요. 0원 기본 모드로 동작해요.")
             elif is_groq_key(key):
                 self.set_status("🔑 Groq API 키를 저장했어요! 이제 Groq AI 모드로 쓸 수 있어요.")
+            elif is_openrouter_key(key):
+                self.set_status("🔑 OpenRouter API 키를 저장했어요! 이제 OpenRouter AI 모드로 쓸 수 있어요.")
+            elif is_openai_key(key):
+                self.set_status("🔑 OpenAI API 키를 저장했어요! 이제 OpenAI AI 모드로 쓸 수 있어요.")
             elif key.startswith("AIza") or key.startswith("AQ."):
                 self.set_status("🔑 Gemini API 키를 저장했어요! 이제 Gemini AI 모드로 쓸 수 있어요.")
             else:
-                self.set_status("저장했어요. 다만 무료 키는 Gemini(AIza… / AQ.…) 또는 Groq(gsk_…) 로 시작해요 — 확인해 보세요.")
+                self.set_status("저장했어요. 다만 키는 Gemini(AIza…/AQ.…), Groq(gsk_…), OpenRouter(sk-or-…), OpenAI(sk-…) 로 시작해요 — 확인해 보세요.")
         except Exception:
             pass
 
@@ -2019,19 +2186,20 @@ class WingTapApp:
     # -- API 키 다이얼로그 --------------------------------------------------
     def open_key_dialog(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("무료 AI API 키 (Gemini · Groq)")
+        dlg.title("AI API 키 (Gemini · Groq · OpenRouter · OpenAI)")
         dlg.configure(bg=PANEL)
-        dlg.geometry("520x360")
+        dlg.geometry("560x430")
         dlg.attributes("-topmost", True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        tk.Label(dlg, text="🔑 무료 AI API 키 (Gemini · Groq)", bg=PANEL, fg=SKY, font=kfont(14, True)).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(dlg, text="🔑 AI API 키 (Gemini · Groq · OpenRouter · OpenAI)", bg=PANEL, fg=SKY, font=kfont(14, True)).pack(anchor="w", padx=18, pady=(16, 4))
         guide = (
-            "Gemini: 1) aistudio.google.com/apikey 열기\n"
-            "        2) 구글 계정으로 로그인 → Create API key (AIza… / AQ.…)\n"
-            "Groq:   1) console.groq.com 로그인 → API Keys → Create API Key (gsk_…)\n"
-            "3) 만든 키를 복사해서 아래에 붙여넣고 [저장] — gsk_… 는 Groq, 그 외는 Gemini로 자동 연결"
+            "Gemini:     1) aistudio.google.com/apikey → Create API key (AIza… / AQ.…)\n"
+            "Groq:       1) console.groq.com → API Keys → Create API Key (gsk_…)\n"
+            "OpenRouter: openrouter.ai/keys → Create Key (sk-or-…)\n"
+            "OpenAI:     platform.openai.com/api-keys → Create new secret key (sk-…)\n"
+            "3) 만든 키를 아래에 붙여넣고 [저장] — gsk_→Groq, sk-or-→OpenRouter, sk-→OpenAI, 그 외→Gemini 자동 연결"
         )
         tk.Label(dlg, text=guide, bg=PANEL, fg=FG, font=kfont(10, False), justify="left").pack(anchor="w", padx=18)
 
@@ -2044,7 +2212,7 @@ class WingTapApp:
 
         tk.Label(dlg, text="모델", bg=PANEL, fg=MUTED, font=kfont(9, False)).pack(anchor="w", padx=18, pady=(10, 2))
         model_var = tk.StringVar(value=self.cfg.get("model", DEFAULT_MODEL))
-        combo = ttk.Combobox(dlg, textvariable=model_var, values=MODEL_CHOICES, state="readonly", font=kfont(10, False))
+        combo = ttk.Combobox(dlg, textvariable=model_var, values=MODEL_CHOICES, state="normal", font=kfont(10, False))
         combo.pack(fill="x", padx=18)
 
         note_var = tk.StringVar(value="※ 키는 이 컴퓨터의 ~/.wingtap/config.json 에만 저장돼요. 외부로 보내지 않아요.")
@@ -2161,8 +2329,8 @@ class WingTapApp:
                 self._run_macro(goal)
             else:
                 if not key:
-                    self.ui(self.set_status, "🔑 AI API 키가 없어요 → ⚙️ 설정 탭에서 무료 Gemini 또는 Groq 키를 넣어 주세요.")
-                    self.ui(self.overlay.show_card, "무료 AI API 키가 필요해요!\n⚙️ 설정 탭에서 Gemini(AIza…/AQ.…) 또는 Groq(gsk_…) 키를 넣어 주세요.\n(또는 ⚡ 오프라인 매크로 모드로 바꿔 보세요)", AMBER)
+                    self.ui(self.set_status, "🔑 AI API 키가 없어요 → ⚙️ 설정 탭에서 Gemini / Groq / OpenRouter / OpenAI 키를 넣어 주세요.")
+                    self.ui(self.overlay.show_card, "AI API 키가 필요해요!\n⚙️ 설정 탭에서 Gemini(AIza…/AQ.…), Groq(gsk_…), OpenRouter(sk-or-…), OpenAI(sk-…) 키를 넣어 주세요.\n(또는 ⚡ 오프라인 매크로 모드로 바꿔 보세요)", AMBER)
                     self.stop_event.wait(2.6)
                 else:
                     self._run_ai(goal, key)
@@ -2267,7 +2435,7 @@ class WingTapApp:
             return f"{sec:.1f}초 대기"
         return "알 수 없는 동작"
 
-    # -- (1) AI 모드 (Gemini 또는 Groq 자동 선택) -------------------------------
+    # -- (1) AI 모드 (Gemini · Groq · OpenRouter · OpenAI 자동 선택) ------------------
     def _run_ai(self, goal: str, api_key: str):
         model = (self.cfg.get("model") or DEFAULT_MODEL).strip()
         engine = api_engine(api_key)
@@ -2404,7 +2572,7 @@ class WingTapApp:
             if plan is None:
                 all_ok = False
                 self.ui(self.chat_log, f"❓ '{part}' — 아직 모르는 명령이에요. 예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘 · 볼륨 올려 · 스크린샷 찍어줘", "sys")
-                self.ui(self.overlay.show_card, "⚡ 매크로 모드에선 아직 모르는 명령이에요!\n예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘\n볼륨 올려 · 스크린샷 찍어줘 · 창 전환 · 메모장에 숙제 적어줘\n✨ 무료 Gemini 또는 Groq API 키를 넣으면 AI가 뭐든 해요!", SKY)
+                self.ui(self.overlay.show_card, "⚡ 매크로 모드에선 아직 모르는 명령이에요!\n예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘\n볼륨 올려 · 스크린샷 찍어줘 · 창 전환 · 메모장에 숙제 적어줘\n✨ Gemini · Groq · OpenRouter · OpenAI API 키를 넣으면 AI가 뭐든 해요!", SKY)
                 self.ui(self.set_status, f"⚡ '{part}' — 모르는 명령이에요")
                 self.stop_event.wait(1.8)
                 continue

@@ -5,6 +5,7 @@
 
 - 💰 **비용 0원**: 신용카드 없이 발급하는 **무료 Gemini API 키**(`AIza…` / `AQ.…`) 또는 **무료 Groq API 키**(`gsk_…`)를 쓰거나, 키 없이 **오프라인 매크로 모드**로도 쓸 수 있어요.
 - ⚡ **Groq 자동 지원**: 키가 `gsk_…` 로 시작하면 자동으로 Groq(`api.groq.com/openai/v1/chat/completions`, `Authorization: Bearer`)을 사용해요 — 화면 분석 `qwen/qwen3.8-27b`, 텍스트 `openai/gpt-oss-120b`.
+- ✨ **Gemini 최신 모델**: 기본 모델은 `gemini-3.8-flash` — 2026년 12월 현역 안정 모델 `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` 순으로 자동 폴백하고, `~/.wingtap/config.json`에 남은 구모델(`gemini-2.5-flash`·`gemini-2.0-flash` 등)은 실행 시 자동으로 `gemini-3.8-flash`로 바뀌어요.
 - 🖥️ **Windows 10/11(부트캠프 포함) + macOS** 지원
 - 🎨 화면 위 투명 오버레이에 **동그라미 + 말풍선 주석** ("여기를 누를게요!") + **AI 전용 커서**(빛나는 화살표 + 클릭 리플)
 - 🛑 안전장치: `Esc` 3번 연타 · `■ 중지` 버튼 · 마우스를 화면 모서리로 이동(`FAILSAFE`) · 민감한 동작 전 3초 카운트다운
@@ -81,9 +82,9 @@ python wingtap.py
 
 ---
 
-## 🔑 무료 AI API 키 발급 (신용카드 필요 없음!)
+## 🔑 AI API 키 발급 — Gemini · Groq · OpenRouter · OpenAI
 
-키를 넣으면 **`gsk_` 로 시작하는 키는 자동으로 Groq**, 그 외(`AIza…`, `AQ.…`)는 **Gemini**로 연결돼요.
+키를 넣으면 접두사로 자동 연결돼요: **`gsk_…` → Groq**, **`sk-or-…` → OpenRouter**, **`sk-…` → OpenAI** (음 `sk-ant-…`는 제외), 그 외(`AIza…`, `AQ.…`)는 **Gemini**.
 
 ### Gemini 키
 1. 브라우저에서 **https://aistudio.google.com/apikey** 열기
@@ -95,9 +96,17 @@ python wingtap.py
 2. **API Keys → Create API Key** → `gsk_...` 키 **복사**
    - Groq 모델: 이미지 화면 분석 `qwen/qwen3.8-27b`, 텍스트 `openai/gpt-oss-120b` (자동 선택)
 
+### OpenRouter 키
+1. **https://openrouter.ai/keys** 에서 **Create Key** → `sk-or-...` 키 **복사**
+   - OpenRouter 모델: `google/gemini-2.5-flash` → `qwen/qwen3-vl-8b-instruct:free`(무료) → `openai/gpt-4o-mini` 순으로 자동 폴백
+
+### OpenAI 키
+1. **https://platform.openai.com/api-keys** 에서 **Create new secret key** → `sk-...` 키 **복사**
+   - OpenAI 모델: `gpt-4o-mini` (텍스트 폴백 `gpt-4.1-mini`)
+
 ### 넣는 곳
 4. WingTap **⚙️ 설정** 탭의 **🔑 무료 AI API 키** 칸에 키를 붙여넣고 → **💾 키·모델 저장**
-   - 모델은 `gemini-2.5-flash` 그대로 두면 돼요. (Groq 키는 모델 자동 선택)
+   - Gemini 모델은 `gemini-3.8-flash`(기본) 그대로 두면 돼요. 드롭다운에서 `gemini-3.6-flash` · `gemini-3.5-flash-lite`를 고르거나 필요하면 모델명을 직접 입력할 수도 있어요. 종료된 구모델 설정은 자동으로 `gemini-3.8-flash`로 바뀌며 404가 나면 다음 모델로 자동 폴백해요. (Groq · OpenRouter · OpenAI 키는 모델 자동 선택)
    - 키는 이 컴퓨터의 `~/.wingtap/config.json` 에만 저장돼요. (외부로 보내지 않아요. 선택된 AI API로만 전송돼요.)
 
 > 💡 무료 한도가 막히면 “무료 사용 한도를 잠깐 넘었어요”라는 안내가 떠요. 1분쯤 뒤에 다시 하면 돼요.
