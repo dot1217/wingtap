@@ -379,7 +379,7 @@ class GeminiHeaderTest(unittest.TestCase):
         orig = wingtap.urllib.request.urlopen
         wingtap.urllib.request.urlopen = fake_urlopen
         try:
-            out = wingtap.ask_gemini("  AQ.test-key-123  ", "gemini-2.5-flash", "hello", b"pngbytes")
+            out = wingtap.ask_gemini("  AQ.test-key-123  ", "gemini-3.8-flash", "hello", b"pngbytes")
         finally:
             wingtap.urllib.request.urlopen = orig
 
@@ -392,6 +392,148 @@ class GeminiHeaderTest(unittest.TestCase):
         body = json.loads(captured["data"].decode("utf-8"))
         texts = [p.get("text") for p in body["contents"][0]["parts"] if "text" in p]
         self.assertIn("hello", texts)
+
+
+# ---------------------------------------------------------------------------
+# 3-a. Gemini 2026-12 현역 모델(3.8-flash) + 구모델 마이그레이션 · 404 폴백
+# ---------------------------------------------------------------------------
+class GeminiModelMigrationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.orig_cfg = wingtap.CONFIG_PATH
+        self.orig_dir = wingtap.APP_DIR
+        wingtap.APP_DIR = Path(self.tmp.name)
+        wingtap.CONFIG_PATH = Path(self.tmp.name) / "config.json"
+
+    def tearDown(self):
+        wingtap.CONFIG_PATH = self.orig_cfg
+        wingtap.APP_DIR = self.orig_dir
+        self.tmp.cleanup()
+
+    def test_default_model_and_choices_are_current_stable_models(self):
+        self.assertEqual(wingtap.DEFAULT_MODEL, "gemini-3.8-flash")
+        self.assertEqual(
+            wingtap.MODEL_CHOICES,
+            ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
+        )
+        self.assertEqual(wingtap.GEMINI_FALLBACK_MODELS, wingtap.MODEL_CHOICES)
+        self.assertTrue(wingtap.is_retired_model("gemini-2.5-flash"))
+        self.assertTrue(wingtap.is_retired_model("gemini-2.0-flash"))
+        self.assertTrue(wingtap.is_retired_model("gemini-1.5-flash"))
+        self.assertTrue(wingtap.is_retired_model(""))
+        self.assertFalse(wingtap.is_retired_model("gemini-3.8-flash"))
+        self.assertFalse(wingtap.is_retired_model("gemini-3.6-flash"))
+        self.assertFalse(wingtap.is_retired_model("gemini-3.5-flash-lite"))
+
+    def test_load_config_migrates_retired_models_to_3_8_flash(self):
+        for old in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-1.5-flash", ""):
+            wingtap.CONFIG_PATH.write_text(
+                json.dumps({"gemini_api_key": "AQ.key", "model": old}), encoding="utf-8"
+            )
+            cfg = wingtap.load_config()
+            self.assertEqual(cfg["model"], "gemini-3.8-flash", old)
+            self.assertEqual(cfg["gemini_api_key"], "AQ.key")
+            saved = json.loads(wingtap.CONFIG_PATH.read_text(encoding="utf-8"))
+            self.assertEqual(saved["model"], "gemini-3.8-flash", old)
+
+    def test_load_config_keeps_current_model_untouched(self):
+        wingtap.CONFIG_PATH.write_text(json.dumps({"model": "gemini-3.6-flash"}), encoding="utf-8")
+        cfg = wingtap.load_config()
+        self.assertEqual(cfg["model"], "gemini-3.6-flash")
+
+    def test_ask_gemini_falls_back_on_404_in_model_order(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            m = req.full_url.split("/models/")[1].split(":")[0]
+            seen.append(m)
+            if m in ("gemini-3.8-flash", "gemini-3.6-flash"):
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", {},
+                    io.BytesIO(json.dumps({
+                        "error": {"code": 404, "status": "NOT_FOUND",
+                                  "message": f"models/{m} is not found for API version v1beta, or is not supported for generateContent."}
+                    }).encode("utf-8")),
+                )
+            return FakeHTTPResponse({"candidates": [{"content": {"parts": [{"text": "{\"done\": true}"}]}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_gemini("AQ.gemini-key", "gemini-3.8-flash", "hello")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, '{"done": true}')
+        self.assertEqual(seen, ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
+
+    def test_ask_gemini_retired_model_request_falls_back_to_3_8_flash(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            m = req.full_url.split("/models/")[1].split(":")[0]
+            seen.append(m)
+            if m == "gemini-2.5-flash":
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", {},
+                    io.BytesIO(b'{"error":{"code":404,"status":"NOT_FOUND","message":"models/gemini-2.5-flash is not found"}}'),
+                )
+            return FakeHTTPResponse({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_gemini("AQ.gemini-key", "gemini-2.5-flash", "hello")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(seen, ["gemini-2.5-flash", "gemini-3.8-flash"])
+
+    def test_ask_gemini_raises_after_all_models_404(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            m = req.full_url.split("/models/")[1].split(":")[0]
+            seen.append(m)
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "Not Found", {},
+                io.BytesIO(b'{"error":{"code":404,"status":"NOT_FOUND","message":"model not found"}}'),
+            )
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                wingtap.ask_gemini("AQ.gemini-key", "gemini-3.8-flash", "hello")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(seen, ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
+        msg = str(ctx.exception)
+        self.assertIn("모델", msg)
+        self.assertIn("gemini-3.8-flash", msg)
+
+    def test_ask_gemini_401_does_not_fall_back(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            seen.append(req.full_url)
+            raise urllib.error.HTTPError(
+                req.full_url, 401, "Unauthorized", {},
+                io.BytesIO(b'{"error":{"code":401,"message":"API key not valid"}}'),
+            )
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                wingtap.ask_gemini("AQ.bad-key", "gemini-3.8-flash", "hello")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(len(seen), 1)
+        self.assertIn("API 키", str(ctx.exception))
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +568,16 @@ class GroqKeyRoutingTest(unittest.TestCase):
         self.assertFalse(wingtap.is_groq_key("AIzaSyTest"))
         self.assertFalse(wingtap.is_groq_key("AQ.test-key-123"))
         self.assertFalse(wingtap.is_groq_key(""))
+        self.assertTrue(wingtap.is_openrouter_key("sk-or-v1-abc"))
+        self.assertFalse(wingtap.is_openrouter_key("sk-proj-abc"))
+        self.assertTrue(wingtap.is_openai_key("sk-proj-abc"))
+        self.assertTrue(wingtap.is_openai_key("sk-abc"))
+        self.assertFalse(wingtap.is_openai_key("sk-or-v1-abc"))
+        self.assertFalse(wingtap.is_openai_key("sk-ant-api03-abc"))
         self.assertEqual(wingtap.api_engine("gsk_abc123"), "Groq")
+        self.assertEqual(wingtap.api_engine("sk-or-v1-abc"), "OpenRouter")
+        self.assertEqual(wingtap.api_engine("sk-proj-abc"), "OpenAI")
+        self.assertEqual(wingtap.api_engine("sk-ant-api03-abc"), "Gemini")  # sk-ant-는 OpenAI로 잡지 않는다
         self.assertEqual(wingtap.api_engine("AQ.test-key-123"), "Gemini")
         self.assertEqual(wingtap.api_engine("AIzaSyTest"), "Gemini")
         self.assertEqual(wingtap.api_engine(""), "Gemini")
@@ -445,7 +596,7 @@ class GroqKeyRoutingTest(unittest.TestCase):
         orig = wingtap.urllib.request.urlopen
         wingtap.urllib.request.urlopen = fake_urlopen
         try:
-            out = wingtap.ask_ai("  gsk_test-key  ", "gemini-2.5-flash", "화면을 봐", tiny_png())
+            out = wingtap.ask_ai("  gsk_test-key  ", "gemini-3.8-flash", "화면을 봐", tiny_png())
         finally:
             wingtap.urllib.request.urlopen = orig
 
@@ -473,7 +624,7 @@ class GroqKeyRoutingTest(unittest.TestCase):
         orig = wingtap.urllib.request.urlopen
         wingtap.urllib.request.urlopen = fake_urlopen
         try:
-            out = wingtap.ask_ai("gsk_text-key", "gemini-2.5-flash", "간단히 인사해")
+            out = wingtap.ask_ai("gsk_text-key", "gemini-3.8-flash", "간단히 인사해")
         finally:
             wingtap.urllib.request.urlopen = orig
 
@@ -518,8 +669,8 @@ class GroqKeyRoutingTest(unittest.TestCase):
         orig = wingtap.urllib.request.urlopen
         wingtap.urllib.request.urlopen = fake_urlopen
         try:
-            out = wingtap.ask_ai("AQ.gemini-key", "gemini-2.5-flash", "hello", b"pngbytes")
-            out_text = wingtap.ask_ai("AIzaGeminiKey", "gemini-2.5-flash", "hello only")
+            out = wingtap.ask_ai("AQ.gemini-key", "gemini-3.8-flash", "hello", b"pngbytes")
+            out_text = wingtap.ask_ai("AIzaGeminiKey", "gemini-3.8-flash", "hello only")
         finally:
             wingtap.urllib.request.urlopen = orig
 
@@ -529,7 +680,88 @@ class GroqKeyRoutingTest(unittest.TestCase):
         self.assertEqual(captured["headers"].get("x-goog-api-key"), "AIzaGeminiKey")
         self.assertEqual(captured["data"]["contents"][0]["parts"], [{"text": "hello only"}])
 
-    def test_ask_groq_401_raises_key_hint(self):
+    def test_ask_ai_openrouter_uses_openrouter_url_and_vision_model(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse({"choices": [{"message": {"content": '{"action":"click","x":1,"y":2}'}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("  sk-or-v1-test  ", "gemini-3.8-flash", "화면을 봐", tiny_png())
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertIn('"action":"click"', out)
+        self.assertEqual(captured["url"], "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(captured["headers"].get("authorization"), "Bearer sk-or-v1-test")
+        self.assertNotIn("x-goog-api-key", captured["headers"])
+        body = captured["data"]
+        self.assertEqual(body["model"], wingtap.OPENROUTER_VISION_MODELS[0])
+        self.assertEqual(body["model"], "google/gemini-2.5-flash")
+        self.assertNotIn("response_format", body)
+        content = body["messages"][0]["content"]
+        self.assertEqual(content[1]["type"], "image_url")
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+    def test_ask_ai_openrouter_falls_back_on_402_and_404_and_text_uses_text_models(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            body = json.loads(req.data.decode("utf-8"))
+            seen.append(body["model"])
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 402, "Payment Required", {},
+                    io.BytesIO(b'{"error":{"message":"Insufficient credits"}}'),
+                )
+            if len(seen) == 2:
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", {},
+                    io.BytesIO(b'{"error":{"message":"model not found"}}'),
+                )
+            return FakeHTTPResponse({"choices": [{"message": {"content": "ok"}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("sk-or-v1-key", "gemini-3.8-flash", "인사해")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(seen, wingtap.OPENROUTER_TEXT_MODELS)
+        self.assertEqual(seen, ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "qwen/qwen3-vl-8b-instruct:free"])
+
+    def test_ask_ai_openai_uses_openai_url_and_gpt4o_mini(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse({"choices": [{"message": {"content": '{"done": true}'}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("  sk-proj-test  ", "gemini-3.8-flash", "화면을 봐", tiny_png())
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, '{"done": true}')
+        self.assertEqual(captured["url"], "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(captured["headers"].get("authorization"), "Bearer sk-proj-test")
+        self.assertEqual(captured["data"]["model"], "gpt-4o-mini")
+        self.assertEqual(captured["data"]["response_format"], {"type": "json_object"})
+        content = captured["data"]["messages"][0]["content"]
+        self.assertEqual(content[1]["type"], "image_url")
+
+    def test_ask_ai_401_raises_key_hint(self):
         def fake_urlopen(req, timeout=0):
             raise urllib.error.HTTPError(
                 wingtap.GROQ_API_URL, 401, "Unauthorized", {},
@@ -540,7 +772,7 @@ class GroqKeyRoutingTest(unittest.TestCase):
         wingtap.urllib.request.urlopen = fake_urlopen
         try:
             with self.assertRaises(RuntimeError) as ctx:
-                wingtap.ask_ai("gsk_bad", "gemini-2.5-flash", "hi", b"png")
+                wingtap.ask_ai("gsk_bad", "gemini-3.8-flash", "hi", b"png")
         finally:
             wingtap.urllib.request.urlopen = orig
         self.assertIn("API 키", str(ctx.exception))
