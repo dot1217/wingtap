@@ -1,0 +1,71 @@
+name: Build WingTap Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build WingTap.exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+          pip install -r requirements.txt
+
+      - name: Build WingTap.exe with PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name WingTap
+          --collect-all pyautogui --collect-submodules mss
+          --collect-submodules speech_recognition --collect-submodules PIL
+          wingtap.py
+
+      - name: Verify EXE
+        shell: pwsh
+        run: |
+          Get-ChildItem dist
+          if (-not (Test-Path dist\WingTap.exe)) { Write-Error "WingTap.exe not built"; exit 1 }
+          Get-Item dist\WingTap.exe | Select-Object Name, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WingTap-exe
+          path: dist/WingTap.exe
+          retention-days: 90
+
+      - name: Create GitHub Release with WingTap.exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.3.${{ github.run_number }}
+          name: "WingTap Desktop v1.3 (build ${{ github.run_number }})"
+          body: |
+            🪽 **WingTap (PC용)** — 0원 무료 AI 컴퓨터 조종사 (Windows)
+
+            아래 `WingTap.exe` 파일을 내려받아 더블클릭하면 바로 실행돼요. (Python 설치 불필요)
+
+            - 🎯 **AI 전용 커서**: 클릭·드래그·이동 시 화면 위로 빛나는 화살표 커서가 부드럽게 날아가고 클릭 리플이 퍼져요
+            - 💬 **Muse 스타일 UI**: 왼쪽 사이드바 + 💬 채팅 & 조종 / 📜 기억 & 기록 / ⚙️ 설정 탭, 상단·하단 플로팅 미니바
+            - 🔁 **연속 명령(멀티스텝)**: AI 모드는 done일 때까지 최대 8단계, 기본 모드는 "해서·하고·다음에·그리고·," 복합 명령을 순서대로 실행
+            - 🧠 **로컬 기억(~/.wingtap/memory.json)**: 성공한 명령과 사용자 별칭을 저장해 재활용
+            - 🔑 **AQ.… 무료 Gemini 키 지원**: `x-goog-api-key` 헤더로 전송
+            - 🛑 Esc 3번 연타 · 모서리로 마우스 · ■ 중지 = 즉시 정지
+
+            무료 Gemini API 키는 <https://aistudio.google.com/apikey> 에서 발급받아 ⚙️ 설정 탭에 넣으면 돼요!
+          files: dist/WingTap.exe
+          fail_on_unmatched_files: true
