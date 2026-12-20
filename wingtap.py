@@ -7,9 +7,10 @@ WingTap (윙탭) - 무료 AI 컴퓨터 조종사
 움직여 주는 데스크톱 앱이에요. 비용은 0원!
 
 두 가지 모드:
-  (1) Gemini AI 모드  - 구글 계정으로 무료 발급(신용카드 X)하는 Gemini API 키만 있으면
-                        화면을 캡처(mss) → Gemini Vision에 질문 → 0~1000 좌표/동작(JSON) 수신
+  (1) AI 모드        - 무료 API 키만 있으면 화면을 캡처(mss) → AI Vision에 질문 → 0~1000 좌표/동작(JSON) 수신
                         → pyautogui로 실제 클릭·입력·단축키·스크롤 실행.
+                        API 키가 gsk_… 로 시작하면 Groq(qwen/qwen3.8-27b 비전, openai/gpt-oss-120b 텍스트),
+                        AIza… / AQ.… 로 시작하면 기존 Gemini를 자동으로 사용해요.
   (2) 매크로(오프라인) 모드 - API 키 없이도 앱 실행·웹 검색·볼륨·스크린샷·타이핑·창 전환 등.
 
 안전장치:
@@ -62,6 +63,12 @@ APP_DIR = Path.home() / ".wingtap"
 CONFIG_PATH = APP_DIR / "config.json"
 DEFAULT_MODEL = "gemini-2.5-flash"
 MODEL_CHOICES = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+
+# Groq (무료 키가 gsk_... 로 시작) — OpenAI 호환 Chat Completions API
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
+GROQ_TEXT_MODEL = "openai/gpt-oss-120b"
+GROQ_TEXT_FALLBACK_MODELS = ["llama-3.3-70b-versatile"]
 
 # 색상 팔레트
 BG = "#0b1220"
@@ -348,16 +355,129 @@ def build_prompt(goal: str, history: list, step: int, max_steps: int, sw: int, s
 """
 
 
-def ask_gemini(api_key: str, model: str, prompt: str, image_png: bytes, timeout: int = 90) -> str:
+def is_groq_key(api_key: str) -> bool:
+    """gsk_ 로 시작하는 키는 Groq API 키로 자동 인식한다."""
+    return str(api_key or "").strip().startswith("gsk_")
+
+
+def api_engine(api_key: str) -> str:
+    """키 접두사로 어느 AI 엔진을 쓸지 정한다. (gsk_ → Groq, 그 외 → Gemini)"""
+    return "Groq" if is_groq_key(api_key) else "Gemini"
+
+
+def _image_data_url(image_bytes: bytes) -> str:
+    """Groq image_url 에 넣을 data URL. 가능하면 JPEG로 바꿔 용량을 줄인다."""
+    if image_bytes[:3] == b"\xff\xd8\xff":
+        mime = "image/jpeg"
+    elif Image is None:
+        mime = "image/png"
+    else:
+        try:
+            img = Image.open(io.BytesIO(image_bytes))
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            image_bytes = buf.getvalue()
+            mime = "image/jpeg"
+        except Exception:
+            mime = "image/png"
+    return f"data:{mime};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+
+
+def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
+             model: str | None = None, json_mode: bool | None = None) -> str:
+    """Groq Chat Completions 호출. 이미지가 있으면 비전 모델(qwen), 없으면 텍스트 모델(gpt-oss)."""
+    if model:
+        models = [model]
+    elif image_png:
+        models = [GROQ_VISION_MODEL]
+    else:
+        models = [GROQ_TEXT_MODEL] + GROQ_TEXT_FALLBACK_MODELS
+    if json_mode is None:
+        json_mode = bool(image_png)
+    last_error = None
+    for m in models:
+        if image_png:
+            content = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": _image_data_url(image_png)}},
+            ]
+        else:
+            content = prompt
+        payload = {
+            "model": m,
+            "messages": [{"role": "user", "content": content}],
+            "temperature": 0.1 if image_png else 0.3,
+            "max_completion_tokens": 2048 if image_png else 1500,
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        req = urllib.request.Request(
+            GROQ_API_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:400]
+            except Exception:
+                pass
+            low = detail.lower()
+            model_missing = any(k in low for k in ("model_not_found", "does not exist", "not found", "decommissioned", "no longer supported"))
+            if e.code in (400, 404) and model_missing:
+                last_error = RuntimeError(f"Groq 모델 '{m}'을(를) 찾지 못했어요. [{detail[:160]}]")
+                continue
+            if e.code in (400, 401, 403):
+                hint = "API 키가 올바르지 않거나 권한이 없어요. ⚙ API 키에서 다시 확인해 주세요."
+            elif e.code == 429:
+                hint = "Groq 무료 사용 한도를 잠깐 넘었어요. 잠시 뒤에 다시 시도해 주세요."
+            elif e.code == 404:
+                hint = f"Groq 모델 '{m}'을(를) 찾지 못했어요."
+            else:
+                hint = f"Groq 서버 오류({e.code})가 났어요."
+            raise RuntimeError(f"{hint} [{detail[:160]}]")
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"인터넷에 연결하지 못했어요: {e.reason}")
+        try:
+            choice = data["choices"][0]
+            msg = choice.get("message", {}) or {}
+            text = msg.get("content")
+            if isinstance(text, list):
+                text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
+            text = (text or "").strip()
+            if not text:
+                reason = choice.get("finish_reason", "UNKNOWN")
+                raise RuntimeError(f"Groq가 빈 답을 보냈어요 (finish_reason={reason}). 다시 시도해 주세요.")
+            return text
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError("Groq 응답 형식이 예상과 달라요. 다시 시도해 주세요.")
+    raise last_error or RuntimeError("Groq 모델을 찾지 못했어요.")
+
+
+def ask_ai(api_key: str, model: str, prompt: str, image_png: bytes | None = None, timeout: int = 90) -> str:
+    """API 키 접두사로 엔진을 자동 선택: gsk_… → Groq, AIza…/AQ.… → Gemini."""
+    if is_groq_key(api_key):
+        return ask_groq(api_key, prompt, image_png=image_png, timeout=timeout)
+    return ask_gemini(api_key, model, prompt, image_png or b"", timeout=timeout)
+
+
+def ask_gemini(api_key: str, model: str, prompt: str, image_png: bytes = b"", timeout: int = 90) -> str:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    parts = []
+    if image_png:
+        parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(image_png).decode("ascii")}})
+    parts.append({"text": prompt})
     payload = {
         "contents": [
             {
                 "role": "user",
-                "parts": [
-                    {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(image_png).decode("ascii")}},
-                    {"text": prompt},
-                ],
+                "parts": parts,
             }
         ],
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
@@ -403,20 +523,71 @@ def ask_gemini(api_key: str, model: str, prompt: str, image_png: bytes, timeout:
         raise RuntimeError("Gemini 응답 형식이 예상과 달라요. 다시 시도해 주세요.")
 
 
+def _extract_json_candidates(text: str) -> list:
+    """코드블록·앞뒤 설명이 섞인 답에서 JSON 객체 후보를 순서대로 뽑는다."""
+    s = (text or "").strip()
+    chunks = []
+    for m in re.finditer(r"```(?:json|JSON)?\s*(.*?)```", s, re.S):
+        block = m.group(1).strip()
+        if block:
+            chunks.append(block)
+    chunks.append(s)
+    out = []
+    for cand in chunks:
+        out.append(cand)
+        start = cand.find("{")
+        while start != -1:
+            depth = 0
+            in_str = False
+            esc = False
+            end = -1
+            for i in range(start, len(cand)):
+                ch = cand[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                    continue
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i
+                        break
+            if end != -1:
+                out.append(cand[start:end + 1])
+                start = cand.find("{", end + 1)
+            else:
+                start = cand.find("{", start + 1)
+    uniq = []
+    for c in out:
+        c = c.strip()
+        if c and c not in uniq:
+            uniq.append(c)
+    return uniq
+
+
 def parse_action_json(text: str) -> dict:
     s = (text or "").strip()
-    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"^```(?:json|JSON)?\s*", "", s)
     s = re.sub(r"\s*```$", "", s)
-    try:
-        obj = json.loads(s)
-    except Exception:
-        m = re.search(r"\{.*\}", s, re.S)
-        if not m:
-            raise RuntimeError(f"Gemini 답을 JSON으로 읽지 못했어요: {s[:120]}")
-        obj = json.loads(m.group(0))
-    if not isinstance(obj, dict):
-        raise RuntimeError("Gemini 답이 JSON 객체가 아니에요.")
-    return obj
+    last_err = None
+    for cand in _extract_json_candidates(s):
+        try:
+            obj = json.loads(cand)
+        except Exception as e:
+            last_err = e
+            continue
+        if isinstance(obj, dict):
+            return obj
+        last_err = RuntimeError("AI 답이 JSON 객체가 아니에요.")
+    raise RuntimeError(f"AI 답을 JSON으로 읽지 못했어요: {s[:120]}") from last_err
 
 
 # ---------------------------------------------------------------------------
@@ -1330,10 +1501,12 @@ class WingTapApp:
                 tk.Label(f, text=sub, bg="#0d1626", fg=MUTED, font=kfont(8, False), justify="left", wraplength=660).pack(anchor="w", pady=(2, 4))
             return f
 
-        # 1) Gemini API 키
+        # 1) 무료 AI API 키 (Gemini · Groq)
         c1 = card(
-            "🔑 무료 Gemini API 키",
-            "aistudio.google.com/apikey 에서 무료 발급 (신용카드 X). AIza… 와 AQ.… 키를 모두 지원해요. 키는 ~/.wingtap/config.json 에만 저장됩니다.",
+            "🔑 무료 AI API 키 (Gemini · Groq)",
+            "Gemini: aistudio.google.com/apikey 에서 무료 발급 (AIza… / AQ.…)\n"
+            "Groq: console.groq.com 에서 무료 발급 (gsk_…, 신용카드 X)\n"
+            "gsk_ 로 시작하면 Groq, 그 외는 Gemini로 자동 연결돼요. 키는 ~/.wingtap/config.json 에만 저장됩니다.",
         )
         r1 = tk.Frame(c1, bg="#0d1626")
         r1.pack(fill="x", pady=(4, 2))
@@ -1346,7 +1519,7 @@ class WingTapApp:
         tk.Button(r1, text="보기", command=self._toggle_key_visible, bg=PANEL2, fg=FG, relief="flat", font=kfont(9, True), padx=8, pady=3, cursor="hand2", bd=0).pack(side="left", padx=(6, 0))
         r2 = tk.Frame(c1, bg="#0d1626")
         r2.pack(fill="x", pady=(6, 0))
-        tk.Label(r2, text="모델", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
+        tk.Label(r2, text="Gemini 모델", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
         self.model_var = tk.StringVar(value=self.cfg.get("model", DEFAULT_MODEL))
         combo = ttk.Combobox(r2, textvariable=self.model_var, values=MODEL_CHOICES, state="readonly", font=kfont(9, False), width=22)
         combo.pack(side="left", padx=(6, 10))
@@ -1360,7 +1533,7 @@ class WingTapApp:
         self.mode_var = tk.StringVar(value=self.cfg.get("mode", "auto"))
         for val, label in (
             ("auto", "🤖 자동 (키가 있으면 AI, 없으면 기본)"),
-            ("ai", "✨ Gemini AI 모드 (화면을 보고 최대 8단계)"),
+            ("ai", "✨ AI 모드 (Gemini 또는 Groq — 화면을 보고 최대 8단계)"),
             ("macro", "⚡ 기본(오프라인) 모드 (키 없이 0원)"),
         ):
             tk.Radiobutton(
@@ -1669,7 +1842,9 @@ class WingTapApp:
         try:
             key = self.cfg.get("gemini_api_key", "").strip()
             if key:
-                self.key_status_lbl.configure(text=f"✅ 키 저장됨 ({key[:6]}…{key[-4:]}) · AI 모드 사용 가능", fg=GREEN)
+                engine = api_engine(key)
+                extra = " · 비전 qwen/qwen3.8-27b · 텍스트 gpt-oss-120b" if engine == "Groq" else ""
+                self.key_status_lbl.configure(text=f"✅ 키 저장됨 ({key[:6]}…{key[-4:]}) · 엔진: {engine}{extra} · AI 모드 사용 가능", fg=GREEN)
             else:
                 self.key_status_lbl.configure(text="저장된 키 없음 · 지금은 0원 기본(오프라인) 모드로 동작해요", fg=AMBER)
         except Exception:
@@ -1685,10 +1860,12 @@ class WingTapApp:
             self._refresh_key_status()
             if not key:
                 self.set_status("키를 지웠어요. 0원 기본 모드로 동작해요.")
+            elif is_groq_key(key):
+                self.set_status("🔑 Groq API 키를 저장했어요! 이제 Groq AI 모드로 쓸 수 있어요.")
             elif key.startswith("AIza") or key.startswith("AQ."):
-                self.set_status("🔑 API 키를 저장했어요! 이제 Gemini AI 모드로 쓸 수 있어요.")
+                self.set_status("🔑 Gemini API 키를 저장했어요! 이제 Gemini AI 모드로 쓸 수 있어요.")
             else:
-                self.set_status("저장했어요. 다만 Gemini 키는 보통 AIza… 또는 AQ.… 로 시작해요 — 확인해 보세요.")
+                self.set_status("저장했어요. 다만 무료 키는 Gemini(AIza… / AQ.…) 또는 Groq(gsk_…) 로 시작해요 — 확인해 보세요.")
         except Exception:
             pass
 
@@ -1758,14 +1935,16 @@ class WingTapApp:
         save_config(self.cfg)
 
     def _update_badge(self):
-        key = bool(self.cfg.get("gemini_api_key", "").strip())
+        raw_key = self.cfg.get("gemini_api_key", "").strip()
+        key = bool(raw_key)
+        engine = api_engine(raw_key) if key else ""
         m = self.mode_var.get()
         if m == "macro":
             text, color = "⚡ 오프라인 매크로 모드", AMBER
         elif m == "ai":
-            text, color = ("✨ Gemini AI 모드", GREEN) if key else ("✨ AI 모드 · 키 필요", DANGER)
+            text, color = (f"✨ {engine} AI 모드", GREEN) if key else ("✨ AI 모드 · 키 필요", DANGER)
         else:
-            text, color = ("🤖 자동 · AI 모드", GREEN) if key else ("🤖 자동 · 매크로 모드", SKY)
+            text, color = (f"🤖 자동 · {engine} AI", GREEN) if key else ("🤖 자동 · 매크로 모드", SKY)
         try:
             self.mode_badge.configure(text=text, fg=color)
         except Exception:
@@ -1840,18 +2019,19 @@ class WingTapApp:
     # -- API 키 다이얼로그 --------------------------------------------------
     def open_key_dialog(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("무료 Gemini API 키")
+        dlg.title("무료 AI API 키 (Gemini · Groq)")
         dlg.configure(bg=PANEL)
-        dlg.geometry("520x330")
+        dlg.geometry("520x360")
         dlg.attributes("-topmost", True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        tk.Label(dlg, text="🔑 무료 Gemini API 키", bg=PANEL, fg=SKY, font=kfont(14, True)).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(dlg, text="🔑 무료 AI API 키 (Gemini · Groq)", bg=PANEL, fg=SKY, font=kfont(14, True)).pack(anchor="w", padx=18, pady=(16, 4))
         guide = (
-            "1) 브라우저에서 aistudio.google.com/apikey 열기\n"
-            "2) 구글 계정으로 로그인 → Create API key (신용카드 필요 없어요!)\n"
-            "3) 만든 키를 복사해서 아래에 붙여넣고 [저장]"
+            "Gemini: 1) aistudio.google.com/apikey 열기\n"
+            "        2) 구글 계정으로 로그인 → Create API key (AIza… / AQ.…)\n"
+            "Groq:   1) console.groq.com 로그인 → API Keys → Create API Key (gsk_…)\n"
+            "3) 만든 키를 복사해서 아래에 붙여넣고 [저장] — gsk_… 는 Groq, 그 외는 Gemini로 자동 연결"
         )
         tk.Label(dlg, text=guide, bg=PANEL, fg=FG, font=kfont(10, False), justify="left").pack(anchor="w", padx=18)
 
@@ -1876,7 +2056,10 @@ class WingTapApp:
             self.cfg["model"] = model_var.get().strip() or DEFAULT_MODEL
             save_config(self.cfg)
             self._update_badge()
-            self.set_status("🔑 API 키를 저장했어요! 이제 Gemini AI 모드로 쓸 수 있어요." if key else "API 키를 지웠어요.")
+            if key:
+                self.set_status(f"🔑 {api_engine(key)} API 키를 저장했어요! 이제 {api_engine(key)} AI 모드로 쓸 수 있어요.")
+            else:
+                self.set_status("API 키를 지웠어요.")
             dlg.destroy()
 
         def do_clear():
@@ -1978,8 +2161,8 @@ class WingTapApp:
                 self._run_macro(goal)
             else:
                 if not key:
-                    self.ui(self.set_status, "🔑 Gemini API 키가 없어요 → ⚙️ 설정 탭에서 무료 키를 넣어 주세요.")
-                    self.ui(self.overlay.show_card, "무료 Gemini API 키가 필요해요!\n⚙️ 설정 탭에서 API 키를 넣어 주세요.\n(또는 ⚡ 오프라인 매크로 모드로 바꿔 보세요)", AMBER)
+                    self.ui(self.set_status, "🔑 AI API 키가 없어요 → ⚙️ 설정 탭에서 무료 Gemini 또는 Groq 키를 넣어 주세요.")
+                    self.ui(self.overlay.show_card, "무료 AI API 키가 필요해요!\n⚙️ 설정 탭에서 Gemini(AIza…/AQ.…) 또는 Groq(gsk_…) 키를 넣어 주세요.\n(또는 ⚡ 오프라인 매크로 모드로 바꿔 보세요)", AMBER)
                     self.stop_event.wait(2.6)
                 else:
                     self._run_ai(goal, key)
@@ -2084,9 +2267,10 @@ class WingTapApp:
             return f"{sec:.1f}초 대기"
         return "알 수 없는 동작"
 
-    # -- (1) Gemini AI 모드 -------------------------------------------------
+    # -- (1) AI 모드 (Gemini 또는 Groq 자동 선택) -------------------------------
     def _run_ai(self, goal: str, api_key: str):
         model = (self.cfg.get("model") or DEFAULT_MODEL).strip()
+        engine = api_engine(api_key)
         history = []
         max_steps = MAX_AI_STEPS
         sw = self.root.winfo_screenwidth()
@@ -2105,9 +2289,9 @@ class WingTapApp:
             self.ui(self.set_status, f"👀 화면을 보는 중... ({step}/{max_steps})")
             png, sw, sh = capture_screen(max_w=1280)
 
-            self.ui(self.set_status, f"✨ Gemini가 생각 중... ({step}/{max_steps})")
+            self.ui(self.set_status, f"✨ {engine}가 생각 중... ({step}/{max_steps})")
             prompt = build_prompt(goal, history, step, max_steps, sw, sh, hint)
-            raw = ask_gemini(api_key, model, prompt, png)
+            raw = ask_ai(api_key, model, prompt, png)
             act = parse_action_json(raw)
 
             action = str(act.get("action", "done")).strip().lower()
@@ -2220,7 +2404,7 @@ class WingTapApp:
             if plan is None:
                 all_ok = False
                 self.ui(self.chat_log, f"❓ '{part}' — 아직 모르는 명령이에요. 예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘 · 볼륨 올려 · 스크린샷 찍어줘", "sys")
-                self.ui(self.overlay.show_card, "⚡ 매크로 모드에선 아직 모르는 명령이에요!\n예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘\n볼륨 올려 · 스크린샷 찍어줘 · 창 전환 · 메모장에 숙제 적어줘\n✨ 무료 Gemini API 키를 넣으면 AI가 뭐든 해요!", SKY)
+                self.ui(self.overlay.show_card, "⚡ 매크로 모드에선 아직 모르는 명령이에요!\n예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘\n볼륨 올려 · 스크린샷 찍어줘 · 창 전환 · 메모장에 숙제 적어줘\n✨ 무료 Gemini 또는 Groq API 키를 넣으면 AI가 뭐든 해요!", SKY)
                 self.ui(self.set_status, f"⚡ '{part}' — 모르는 명령이에요")
                 self.stop_event.wait(1.8)
                 continue
