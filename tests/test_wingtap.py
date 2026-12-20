@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """WingTap (PC용) 단위 테스트 — Tk/네트워크 없이 돌아가도록 가짜 캔버스·시계·pyautogui를 쓴다."""
+import io
 import json
 import sys
 import tempfile
 import threading
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -393,6 +395,158 @@ class GeminiHeaderTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 3-b. Groq API 자동 지원 (gsk_ 키 → Groq / 그 외 → Gemini)
+# ---------------------------------------------------------------------------
+class FakeHTTPResponse:
+    def __init__(self, payload: dict):
+        self._data = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self._data
+
+
+def tiny_png(color=(56, 189, 248)) -> bytes:
+    from PIL import Image as PILImage
+
+    buf = io.BytesIO()
+    PILImage.new("RGB", (8, 8), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class GroqKeyRoutingTest(unittest.TestCase):
+    def test_key_engine_detection(self):
+        self.assertTrue(wingtap.is_groq_key("gsk_abc123"))
+        self.assertTrue(wingtap.is_groq_key("  gsk_abc123  "))
+        self.assertFalse(wingtap.is_groq_key("AIzaSyTest"))
+        self.assertFalse(wingtap.is_groq_key("AQ.test-key-123"))
+        self.assertFalse(wingtap.is_groq_key(""))
+        self.assertEqual(wingtap.api_engine("gsk_abc123"), "Groq")
+        self.assertEqual(wingtap.api_engine("AQ.test-key-123"), "Gemini")
+        self.assertEqual(wingtap.api_engine("AIzaSyTest"), "Gemini")
+        self.assertEqual(wingtap.api_engine(""), "Gemini")
+
+    def test_ask_ai_gsk_key_calls_groq_vision_chat_completions(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse({
+                "choices": [{"message": {"role": "assistant", "content": '{"action":"click","x":10,"y":20}'}, "finish_reason": "stop"}]
+            })
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("  gsk_test-key  ", "gemini-2.5-flash", "화면을 봐", tiny_png())
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertIn('"action":"click"', out)
+        self.assertEqual(captured["url"], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(captured["headers"].get("authorization"), "Bearer gsk_test-key")
+        self.assertNotIn("x-goog-api-key", captured["headers"])
+        body = captured["data"]
+        self.assertEqual(body["model"], "qwen/qwen3.8-27b")
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        content = body["messages"][0]["content"]
+        self.assertIsInstance(content, list)
+        self.assertEqual(content[0]["type"], "text")
+        self.assertIn("화면을 봐", content[0]["text"])
+        self.assertEqual(content[1]["type"], "image_url")
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+    def test_ask_groq_text_uses_text_model_without_image(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse({"choices": [{"message": {"content": "안녕! 나는 Groq이야"}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("gsk_text-key", "gemini-2.5-flash", "간단히 인사해")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, "안녕! 나는 Groq이야")
+        body = captured["data"]
+        self.assertEqual(body["model"], wingtap.GROQ_TEXT_MODEL)
+        self.assertEqual(body["messages"][0]["content"], "간단히 인사해")
+        self.assertNotIn("response_format", body)
+
+    def test_ask_groq_text_falls_back_to_next_model_on_model_not_found(self):
+        seen = []
+
+        def fake_urlopen(req, timeout=0):
+            body = json.loads(req.data.decode("utf-8"))
+            seen.append(body["model"])
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    wingtap.GROQ_API_URL, 404, "Not Found", {},
+                    io.BytesIO(json.dumps({"error": {"message": "model_not_found: The model does not exist"}}).encode("utf-8")),
+                )
+            return FakeHTTPResponse({"choices": [{"message": {"content": "ok"}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_groq("gsk_key", "hello")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(seen, [wingtap.GROQ_TEXT_MODEL, wingtap.GROQ_TEXT_FALLBACK_MODELS[0]])
+
+    def test_ask_ai_gemini_key_still_uses_gemini(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse({"candidates": [{"content": {"parts": [{"text": '{"done": true}'}]}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("AQ.gemini-key", "gemini-2.5-flash", "hello", b"pngbytes")
+            out_text = wingtap.ask_ai("AIzaGeminiKey", "gemini-2.5-flash", "hello only")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+
+        self.assertEqual(out, '{"done": true}')
+        self.assertEqual(out_text, '{"done": true}')
+        self.assertIn("generativelanguage.googleapis.com", captured["url"])
+        self.assertEqual(captured["headers"].get("x-goog-api-key"), "AIzaGeminiKey")
+        self.assertEqual(captured["data"]["contents"][0]["parts"], [{"text": "hello only"}])
+
+    def test_ask_groq_401_raises_key_hint(self):
+        def fake_urlopen(req, timeout=0):
+            raise urllib.error.HTTPError(
+                wingtap.GROQ_API_URL, 401, "Unauthorized", {},
+                io.BytesIO(b'{"error":{"message":"Invalid API Key"}}'),
+            )
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                wingtap.ask_ai("gsk_bad", "gemini-2.5-flash", "hi", b"png")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+        self.assertIn("API 키", str(ctx.exception))
+
+
+# ---------------------------------------------------------------------------
 # 4. 복합 명령 분리 / 오프라인 파서
 # ---------------------------------------------------------------------------
 class CompoundAndMacroTest(unittest.TestCase):
@@ -491,6 +645,32 @@ class ActionTest(unittest.TestCase):
         act2 = wingtap.parse_action_json('```json\n{"action": "click", "x": 100, "y": 200, "done": false}\n```')
         self.assertEqual(act2["action"], "click")
         self.assertFalse(act2["done"])
+
+    def test_parse_action_json_with_groq_style_explanations(self):
+        # Groq 모델이 앞뒤 설명 + 코드블록으로 감싼 경우
+        wrapped = '좋아요, 화면을 분석했어요.\n```json\n{"thought": "로그인 버튼을 누를게요", "action": "click", "x": 312, "y": 480, "message": "로그인 버튼을 누를게요!", "done": false}\n```\n이제 실행하면 됩니다.'
+        act = wingtap.parse_action_json(wrapped)
+        self.assertEqual(act["action"], "click")
+        self.assertEqual(act["x"], 312)
+        self.assertIn("로그인", act["message"])
+        # 코드블록 표시 없이 설명 속에 JSON 이 섞인 경우 (문자열 안의 중괄호 포함)
+        inner_text = '{"a":1}'
+        mixed = '결과는 {설명} 그리고 ' + json.dumps(
+            {"thought": "click {button} now", "action": "type", "text": inner_text, "done": False},
+            ensure_ascii=False,
+        ) + ' 끝'
+        act2 = wingtap.parse_action_json(mixed)
+        self.assertEqual(act2["action"], "type")
+        self.assertEqual(act2["text"], inner_text)
+        # 펜스 없는 ``` 블록
+        act3 = wingtap.parse_action_json('```\n{"done": true, "message": "다 했어요!"}\n```')
+        self.assertTrue(act3["done"])
+        with self.assertRaises(RuntimeError):
+            wingtap.parse_action_json("JSON이 없어요")
+
+    def test_image_data_url_converts_png_to_jpeg(self):
+        url = wingtap._image_data_url(tiny_png())
+        self.assertTrue(url.startswith("data:image/jpeg;base64,"))
 
     def test_build_prompt_multistep_fields(self):
         p = wingtap.build_prompt(
