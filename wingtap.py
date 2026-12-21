@@ -28,6 +28,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -108,6 +109,20 @@ GREEN = "#22c55e"
 SKY = "#38bdf8"
 DANGER = "#ef4444"
 AMBER = "#f59e0b"
+
+# v2.0 "Skydive" 다크 글래스 팔레트 — 작은 떠 있는 오버레이 UI 용
+GLASS = "#0C1424"
+GLASS_HI = "#131F35"
+GLASS_INPUT = "#101B2F"
+GLASS_BORDER = "#24354F"
+GLASS_DIM = "#1B2B47"
+TEXT = "#EAF1FB"
+TEXT_DIM = "#93A6C2"
+TEXT_FAINT = "#61748F"
+SOFT_SKY = "#7DD3FC"
+SOFT_GREEN = "#6EE7B7"
+SOFT_AMBER = "#FCD34D"
+SOFT_ROSE = "#FDA4AF"
 
 # ---------------------------------------------------------------------------
 # 선택적 의존성
@@ -195,6 +210,303 @@ def save_config(cfg: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 로그 · 다정한 한국어 오류 안내 (v2.0)
+#   실제 원인은 ~/.wingtap/wingtap.log 에 남기고, 화면에는 짧은 한국어 한 줄만 띄운다.
+# ---------------------------------------------------------------------------
+LOG_PATH = APP_DIR / "wingtap.log"
+
+FRIENDLY_MESSAGES = {
+    "no_key": "AI 키가 아직 없어요 — 설정에서 키를 넣어 주세요",
+    "auth": "키가 만료됐거나 잘못됐어요 — 설정에서 다시 넣어 주세요",
+    "quota": "무료 한도를 잠깐 넘었어요 — 1분 뒤에 다시 해 볼까요?",
+    "credit": "크레딧이 부족해요 — 다른 모델이나 키로 바꿔 볼까요?",
+    "model": "AI 모델을 찾지 못했어요 — 설정에서 모델을 바꿔 주세요",
+    "network": "인터넷에 연결하지 못했어요 — 연결을 확인해 주세요",
+    "parse": "AI 답을 알아듣기 어려웠어요 — 한 번 더 해 볼까요?",
+    "empty": "AI가 빈 답을 보냈어요 — 한 번 더 해 볼까요?",
+    "server": "AI 서버가 잠깐 삐걱거려요 — 조금 뒤에 다시 해 볼까요?",
+    "failsafe": "비상정지! 마우스를 화면 모서리로 옮겨서 멈췄어요",
+    "max_steps": "8단계까지 했는데 아직 안 끝났어요 — 더 쉽게 말해 줄까요?",
+    "unknown": "아직 이 명령은 몰라요 — 다른 말로 해 볼까요?",
+    "mic": "마이크를 쓸 수 없어요 — 글로 입력해도 똑같이 돼요",
+    "mic_fail": "잘 못 들었어요 — 다시 한 번 말해 줄래요?",
+    "stopped": "멈췄어요. 다시 말해 주면 이어서 할게요.",
+    "default": "잠깐 문제가 생겼어요 — 다시 해 볼까요?",
+}
+
+
+def log_event(kind: str, message: str) -> None:
+    """실제 원인을 ~/.wingtap/wingtap.log 에 남긴다 (절대 예외를 내지 않는다)."""
+    try:
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with LOG_PATH.open("a", encoding="utf-8") as fp:
+            fp.write(f"[{stamp}] [{kind}] {str(message).rstrip()}\n")
+        try:
+            if LOG_PATH.stat().st_size > 512 * 1024:
+                tail = LOG_PATH.read_text(encoding="utf-8", errors="replace")[-200_000:]
+                LOG_PATH.write_text(tail, encoding="utf-8")
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def log_exception(context: str, exc) -> None:
+    """예외의 전체 traceback·HTTP 상세를 로그에만 기록한다."""
+    try:
+        if isinstance(exc, BaseException):
+            detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        else:
+            detail = str(exc)
+    except Exception:
+        detail = str(exc)
+    log_event("error", f"{context}: {detail}")
+
+
+def classify_error(err) -> str:
+    """예외/문자열을 화면에 보여 줄 안내 종류로 바꾼다."""
+    if isinstance(err, str) and err in FRIENDLY_MESSAGES:
+        return err
+    text = str(err or "").lower()
+    if any(k in text for k in ("402", "credit", "크레딧", "payment required", "insufficient")):
+        return "credit"
+    if any(k in text for k in ("429", "한도", "rate limit", "quota", "too many requests")):
+        return "quota"
+    if any(k in text for k in ("404", "모델", "model_not_found", "not found", "does not exist", "not supported", "decommissioned", "no longer")):
+        return "model"
+    if any(k in text for k in ("401", "403", "api key", "api 키", "unauthorized", "unauthenticated", "access_token_type", "권한")):
+        return "auth"
+    if any(k in text for k in ("urlerror", "인터넷", "연결", "timed out", "timeout", "getaddrinfo", "connection", "network", "name or service")):
+        return "network"
+    if any(k in text for k in ("json", "읽지 못", "형식이 예상", "알아듣")):
+        return "parse"
+    if any(k in text for k in ("빈 답", "finish_reason", "finishreason", "empty")):
+        return "empty"
+    if any(k in text for k in ("키가 없", "키가 필요", "no_key")):
+        return "no_key"
+    if any(k in text for k in ("500", "502", "503", "서버 오류")):
+        return "server"
+    return "default"
+
+
+def friendly_error(err) -> str:
+    """화면·말풍선에는 항상 짧고 다정한 한국어 한 줄만 (영문 코드·HTTP 상세 숨김)."""
+    return FRIENDLY_MESSAGES[classify_error(err)]
+
+
+# ---------------------------------------------------------------------------
+# 마스코트 캐릭터 (v2.0) — assets/characters/characters.json + PNG
+#   코드를 고치지 않고 JSON 항목과 PNG만 추가하면 캐릭터가 늘어난다.
+#   각 캐릭터의 persona(말투·성격·반응 문구)가 말풍선·시작/완료/오류 안내·잔말에 쓰인다.
+# ---------------------------------------------------------------------------
+ASSET_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
+CHARACTERS_DIR = ASSET_DIR / "characters"
+CHARACTERS_JSON = CHARACTERS_DIR / "characters.json"
+CHARACTER_MOODS = ("greeting", "listening", "ack", "thinking", "working", "done", "error")
+DEFAULT_CHARACTER_ID = "cheese"
+
+# 자모 글자 모양 획 (200x200 좌표계) — tools/make_characters.py 와 같은 도형.
+# Tk 창에서는 이 획을 Canvas 벡터로 직접 그려 어떤 배경·배율에서도 가장자리가 깨끗하다.
+GLYPH_STROKES = {
+    "ㅊ": [
+        {"kind": "line", "pts": [(100, 28), (100, 48)], "w": 24},
+        {"kind": "line", "pts": [(48, 62), (152, 62)], "w": 26},
+        {"kind": "line", "pts": [(100, 62), (24, 158)], "w": 26},
+        {"kind": "line", "pts": [(100, 62), (176, 158)], "w": 26},
+    ],
+    "ㅇ": [{"kind": "ring", "c": (100, 100), "r": 52, "w": 44}],
+    "ㄱ": [{"kind": "line", "pts": [(44, 46), (154, 46), (154, 154)], "w": 28}],
+    "ㄴ": [{"kind": "line", "pts": [(46, 46), (46, 154), (156, 154)], "w": 28}],
+    "ㅎ": [
+        {"kind": "line", "pts": [(100, 26), (100, 42)], "w": 22},
+        {"kind": "line", "pts": [(70, 54), (130, 54)], "w": 22},
+        {"kind": "ring", "c": (100, 120), "r": 31, "w": 26},
+    ],
+    "ㅋ": [
+        {"kind": "line", "pts": [(44, 44), (154, 44), (154, 154)], "w": 26},
+        {"kind": "line", "pts": [(102, 104), (154, 104)], "w": 24},
+    ],
+}
+GLYPH_SPOTS = {
+    "ㅇ": [(60, 44, 8), (78, 32, 4)],
+    "ㄱ": [(56, 30, 5), (72, 26, 3)],
+    "ㄴ": [(30, 50, 5), (30, 70, 3)],
+    "ㅎ": [(72, 104, 5), (62, 90, 3)],
+    "ㅋ": [(56, 30, 5), (72, 26, 3)],
+    "ㅊ": [(58, 48, 5), (46, 62, 3)],
+}
+
+_FALLBACK_CHARACTER = {
+    "id": "cheese", "name": "치즈", "glyph": "ㅊ", "color": "#FF8FB8", "deep": "#D95C8C", "light": "#FFD0E2",
+    "image": "cheese.png",
+    "face": {"eye_l": [0.43, 0.58], "eye_r": [0.57, 0.58], "mouth": [0.5, 0.665], "eye_rad": 0.038},
+    "persona": {
+        "tone": "밝고 당차고 능동적 · 반말 · 가끔 농담", "style": "반말",
+        "lines": {
+            "greeting": ["뭐 도와줄까? 바로 해 줄게!"],
+            "listening": ["응, 듣고 있어! 말해 봐!"],
+            "ack": ["오케이, 바로 간다!"],
+            "thinking": ["음… 잠깐만 생각해 볼게"],
+            "working": ["지금 하는 중이야, 조금만 기다려!"],
+            "done": ["짠! 다 했어 ㅋㅋ"],
+            "error": ["이건 좀 막혔어… 다시 해 볼까?"],
+        },
+        "bubbles": {
+            "default": "바로 해 줄게!", "click": "여기 눌러 볼게!", "type": "여기에 써 볼게!",
+            "scroll": "화면 굴려 볼게!", "wait": "잠깐만 기다려!",
+        },
+    },
+}
+
+
+def _norm_character(raw) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    cid = str(raw.get("id") or "").strip()
+    if not cid:
+        return None
+    persona = raw.get("persona") if isinstance(raw.get("persona"), dict) else {}
+    fb = _FALLBACK_CHARACTER["persona"]
+    lines = {}
+    for k in CHARACTER_MOODS:
+        v = persona.get(k)
+        vals = [str(x).strip() for x in (v if isinstance(v, list) else [v]) if str(x or "").strip()]
+        lines[k] = vals or list(fb["lines"][k])
+    bubbles = {}
+    b = persona.get("bubbles") if isinstance(persona.get("bubbles"), dict) else {}
+    for k, v in b.items():
+        if str(v or "").strip():
+            bubbles[str(k)] = str(v).strip()
+    if "default" not in bubbles:
+        bubbles["default"] = lines["ack"][0]
+    face = dict(_FALLBACK_CHARACTER["face"])
+    face_raw = raw.get("face") if isinstance(raw.get("face"), dict) else {}
+    for k in ("eye_l", "eye_r", "mouth"):
+        v = face_raw.get(k)
+        if isinstance(v, (list, tuple)) and len(v) == 2:
+            try:
+                face[k] = [float(v[0]), float(v[1])]
+            except Exception:
+                pass
+    try:
+        face["eye_rad"] = max(0.012, min(0.08, float(face_raw.get("eye_rad", face["eye_rad"]))))
+    except Exception:
+        pass
+    out = dict(raw)
+    out.update({
+        "id": cid,
+        "name": str(raw.get("name") or cid).strip(),
+        "glyph": str(raw.get("glyph") or "ㅇ").strip(),
+        "color": str(raw.get("color") or "#FF8FB8").strip(),
+        "deep": str(raw.get("deep") or raw.get("color") or "#C0567F").strip(),
+        "light": str(raw.get("light") or "#FFE0EC").strip(),
+        "image": str(raw.get("image") or f"{cid}.png").strip(),
+        "face": face,
+        "persona": {
+            "tone": str(persona.get("tone") or "").strip(),
+            "style": str(persona.get("style") or "반말").strip(),
+            "lines": lines,
+            "bubbles": bubbles,
+        },
+    })
+    return out
+
+
+def load_characters(path=None) -> list[dict]:
+    """assets/characters/characters.json 에서 캐릭터 목록을 읽는다.
+    파일이 없거나 망가져도 기본 캐릭터 하나로 앱이 계속 동작한다."""
+    p = Path(path) if path else CHARACTERS_JSON
+    chars = []
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        raw_list = meta.get("characters") if isinstance(meta, dict) else meta
+        for raw in raw_list or []:
+            c = _norm_character(raw)
+            if c:
+                chars.append(c)
+    except Exception:
+        chars = []
+    return chars or [dict(_FALLBACK_CHARACTER)]
+
+
+def character_map(chars=None) -> dict:
+    return {c["id"]: c for c in (chars if chars is not None else load_characters())}
+
+
+def default_character_id(chars=None, path=None) -> str:
+    cs = chars if chars is not None else load_characters(path)
+    want = ""
+    try:
+        meta = json.loads(Path(path).read_text(encoding="utf-8")) if path else json.loads(CHARACTERS_JSON.read_text(encoding="utf-8"))
+        if isinstance(meta, dict):
+            want = str(meta.get("default") or "").strip()
+    except Exception:
+        want = ""
+    ids = {c["id"] for c in cs}
+    if want in ids:
+        return want
+    if DEFAULT_CHARACTER_ID in ids:
+        return DEFAULT_CHARACTER_ID
+    return cs[0]["id"]
+
+
+def get_character(cid=None, chars=None) -> dict:
+    cs = chars if chars is not None else load_characters()
+    m = character_map(cs)
+    cid = str(cid or "").strip()
+    if cid in m:
+        return m[cid]
+    did = default_character_id(cs)
+    return m.get(did, cs[0])
+
+
+def normalize_character_id(cid, chars=None) -> str:
+    return get_character(cid, chars)["id"]
+
+
+def apply_character_to_config(cfg: dict, cid, chars=None) -> dict:
+    """설정(config.json)에 캐릭터 선택을 저장 가능한 id로 정규화해 둔다."""
+    if not isinstance(cfg, dict):
+        return cfg
+    cfg["character"] = get_character(cid, chars)["id"]
+    return cfg
+
+
+def persona_line(char: dict, kind: str, rng=None, **fmt) -> str:
+    """캐릭터 성향(persona)에서 상황에 맞는 한 줄을 고른다 (LLM 없이 고정 문구 목록)."""
+    persona = (char or {}).get("persona") or {}
+    lines = persona.get("lines") or {}
+    pool = lines.get(kind) or persona.get(kind) or []
+    if not pool:
+        pool = _FALLBACK_CHARACTER["persona"]["lines"].get(kind) or ["해 볼게!"]
+    idx = 0
+    if rng is not None:
+        try:
+            idx = int(rng.randrange(len(pool)))
+        except Exception:
+            idx = 0
+    line = str(pool[idx % len(pool)])
+    if fmt:
+        try:
+            line = line.format(**fmt)
+        except Exception:
+            pass
+    return line
+
+
+def persona_bubble(char: dict, action: str = "default", rng=None) -> str:
+    """AI가 말풍선 문장을 비워 보냈을 때 쓸, 캐릭터 성향의 짧은 동작 문구."""
+    persona = (char or {}).get("persona") or {}
+    bubbles = persona.get("bubbles") or {}
+    act = str(action or "default").strip().lower()
+    line = bubbles.get(act) or bubbles.get("default")
+    if not line:
+        line = persona_line(char, "ack", rng)
+    return str(line)
+
+
+# ---------------------------------------------------------------------------
 # 로컬 기억 (~/.wingtap/memory.json) — 성공한 명령 · 사용자 별칭
 # ---------------------------------------------------------------------------
 MEMORY_PATH = APP_DIR / "memory.json"
@@ -208,6 +520,12 @@ DEFAULT_CFG = {
     "cursor_speed": 1.0,
     "auto_minimize": False,
     "mini_pos": "bottom",
+    # v2.0
+    "engine_override": "auto",   # auto | Gemini | Groq | OpenRouter | OpenAI
+    "character": "cheese",       # assets/characters/characters.json 의 id
+    "mascot_visible": True,
+    "mascot_pos": None,          # [x, y]
+    "window_pos": None,          # [x, bottom_y]
 }
 
 
@@ -442,9 +760,27 @@ def api_engine(api_key: str) -> str:
     return "Gemini"
 
 
-def _openai_compat_config(api_key: str) -> dict:
+ENGINE_CHOICES = [
+    ("auto", "자동 감지"),
+    ("Gemini", "Gemini"),
+    ("Groq", "Groq"),
+    ("OpenRouter", "OpenRouter"),
+    ("OpenAI", "OpenAI"),
+]
+
+
+def engine_for_key(api_key: str, override: str = "auto") -> str:
+    """기본은 키 앞글자 자동 감지. 설정에서 직접 고른 엔진(override)이 있으면 그것을 쓴다."""
+    ov = str(override or "auto").strip()
+    for name in ("Gemini", "Groq", "OpenRouter", "OpenAI"):
+        if ov.lower() == name.lower():
+            return name
+    return api_engine(api_key)
+
+
+def _openai_compat_config(api_key: str, engine: str | None = None) -> dict:
     """OpenAI 호환 엔진별 URL·모델 목록(폴백 포함)·추가 헤더를 돌려준다."""
-    engine = api_engine(api_key)
+    engine = engine or api_engine(api_key)
     if engine == "Groq":
         return {
             "name": "Groq",
@@ -496,9 +832,9 @@ def _image_data_url(image_bytes: bytes) -> str:
 
 
 def ask_openai_compat(api_key: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
-                      model: str | None = None, json_mode: bool | None = None) -> str:
+                      model: str | None = None, json_mode: bool | None = None, engine: str | None = None) -> str:
     """Groq · OpenRouter · OpenAI 공통 Chat Completions 호출. 실패(종료 모델·한도)하면 다음 모델로 폴백."""
-    cfg = _openai_compat_config(api_key)
+    cfg = _openai_compat_config(api_key, engine)
     if not cfg:
         raise RuntimeError("OpenAI 호환 API 키가 아니에요.")
     name = cfg["name"]
@@ -587,10 +923,13 @@ def ask_groq(api_key: str, prompt: str, image_png: bytes | None = None, timeout:
     return ask_openai_compat(api_key, prompt, image_png=image_png, timeout=timeout, model=model, json_mode=json_mode)
 
 
-def ask_ai(api_key: str, model: str, prompt: str, image_png: bytes | None = None, timeout: int = 90) -> str:
-    """API 키 접두사로 엔진을 자동 선택: gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외 → Gemini."""
-    if is_openai_compat_key(api_key):
-        return ask_openai_compat(api_key, prompt, image_png=image_png, timeout=timeout)
+def ask_ai(api_key: str, model: str, prompt: str, image_png: bytes | None = None, timeout: int = 90,
+           engine: str | None = None) -> str:
+    """엔진 선택: engine 인자(설정에서 직접 고름)가 있으면 우선, 없으면 키 접두사로 자동 선택.
+    gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외 → Gemini."""
+    eng = engine_for_key(api_key, engine or "auto")
+    if eng in ("Groq", "OpenRouter", "OpenAI"):
+        return ask_openai_compat(api_key, prompt, image_png=image_png, timeout=timeout, engine=eng)
     return ask_gemini(api_key, model, prompt, image_png or b"", timeout=timeout)
 
 
@@ -1197,7 +1536,7 @@ class Overlay:
         ]
         return self.canvas.create_polygon(pts, smooth=True, **kw)
 
-    def _wrap(self, msg: str, width: int = 34):
+    def _wrap(self, msg: str, width: int = 30):
         lines = []
         for para in str(msg).split("\n"):
             wrapped = textwrap.wrap(para, width=width) or [""]
@@ -1210,13 +1549,15 @@ class Overlay:
         h = int(len(lines) * (fs + 10) + 22)
         return w, h
 
-    def _draw_bubble(self, lines, bx, by, color, fs=15):
+    def _draw_bubble(self, lines, bx, by, color, fs=13):
+        """v2.0: 다크 글래스 말풍선 — 얇고 부드러운 테두리 (빨간 큰 말풍선 없음)."""
         w, h = self._bubble_size(lines, fs)
         bx = max(10, min(self.sw - w - 10, bx))
         by = max(10, min(self.sh - h - 10, by))
-        self._rounded_rect(bx, by, bx + w, by + h, 16, fill="#0f172a", outline=color, width=3)
+        edge = soft_accent(color)
+        self._rounded_rect(bx, by, bx + w, by + h, 16, fill=GLASS, outline=edge, width=2)
         self.canvas.create_text(
-            bx + w / 2, by + h / 2, text="\n".join(lines), fill="#ffffff",
+            bx + w / 2, by + h / 2, text="\n".join(lines), fill=TEXT,
             font=kfont(fs, True), justify="center",
         )
         return bx, by, w, h
@@ -1235,8 +1576,9 @@ class Overlay:
         self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=color, width=6)
         self.canvas.create_oval(x - 6, y - 6, x + 6, y + 6, fill=color, outline="")
 
+        edge = soft_accent(color)
         lines = self._wrap(message or "여기를 누를게요!")
-        w, h = self._bubble_size(lines)
+        w, h = self._bubble_size(lines, 13)
 
         bx = x + r + 24
         by = y - h - 18
@@ -1248,23 +1590,23 @@ class Overlay:
             by = y + r + 20
         if by + h > self.sh - 12:
             by = self.sh - h - 12
-        bx, by, w, h = self._draw_bubble(lines, bx, by, color)
+        bx, by, w, h = self._draw_bubble(lines, bx, by, edge, 13)
 
         # 말풍선 꼬리 (동그라미 쪽을 가리키는 삼각형)
         tx = bx + w / 2
         if by + h <= y:  # 말풍선이 위에 있음
             tip_y = by + h
             self.canvas.create_polygon(tx - 11, tip_y - 2, tx + 11, tip_y - 2, x, y - r - 4,
-                                       fill="#0f172a", outline=color, width=2)
+                                       fill=GLASS, outline=edge, width=2)
         else:  # 말풍선이 아래에 있음
             tip_y = by
             self.canvas.create_polygon(tx - 11, tip_y + 2, tx + 11, tip_y + 2, x, y + r + 4,
-                                       fill="#0f172a", outline=color, width=2)
+                                       fill=GLASS, outline=edge, width=2)
         self.canvas.tag_raise("current")
         # 꼬리가 글자를 덮지 않도록 말풍선 다시 그림
-        self._rounded_rect(bx, by, bx + w, by + h, 16, fill="#0f172a", outline=color, width=3)
-        self.canvas.create_text(bx + w / 2, by + h / 2, text="\n".join(lines), fill="#ffffff",
-                                font=kfont(15, True), justify="center")
+        self._rounded_rect(bx, by, bx + w, by + h, 16, fill=GLASS, outline=edge, width=2)
+        self.canvas.create_text(bx + w / 2, by + h / 2, text="\n".join(lines), fill=TEXT,
+                                font=kfont(13, True), justify="center")
         self.show()
         self._start_ai_cursor(x, y, x2, y2, color, action)
 
@@ -1281,12 +1623,15 @@ class Overlay:
         self.show()
 
     def show_card(self, message, color=SKY):
-        """동그라미 없이 화면 가운데 안내 카드만 띄운다."""
+        """동그라미 없이 화면 가운데 다크 글래스 안내 카드 한 장만 (v2.0: 짧은 한국어 한 줄)."""
         self.clear()
-        lines = self._wrap(message, 40)
-        w, h = self._bubble_size(lines, 16)
-        cx, cy = self.sw // 2, int(self.sh * 0.42)
-        self._draw_bubble(lines, cx - w // 2, cy - h // 2, color, 16)
+        text = str(message or "").strip() or "잠깐 문제가 생겼어요"
+        lines = self._wrap(text, 34)
+        w, h = self._bubble_size(lines, 13)
+        cx, cy = self.sw // 2, int(self.sh * 0.40)
+        bx = max(12, min(self.sw - w - 12, cx - w // 2))
+        by = max(12, min(self.sh - h - 12, cy - h // 2))
+        self._draw_bubble(lines, bx, by, soft_accent(color), 13)
         self.show()
 
 
@@ -1398,7 +1743,581 @@ def extract_query(text: str, keyword_pattern: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 메인 앱
+# v2.0 UI 도우미 — 색 계산 · 둥근 사각형 · 플랫 칩 · 둥근 버튼 · 마스코트 창
+# ---------------------------------------------------------------------------
+def mix_color(a: str, b: str, t: float) -> str:
+    """두 #rrggbb 색을 t(0=a, 1=b) 비율로 섞는다."""
+    try:
+        a = str(a).lstrip("#")[:6]
+        b = str(b).lstrip("#")[:6]
+        t = max(0.0, min(1.0, float(t)))
+        ca = [int(a[i:i + 2], 16) for i in (0, 2, 4)]
+        cb = [int(b[i:i + 2], 16) for i in (0, 2, 4)]
+        cc = [int(round(ca[i] + (cb[i] - ca[i]) * t)) for i in range(3)]
+        return "#%02x%02x%02x" % tuple(max(0, min(255, v)) for v in cc)
+    except Exception:
+        return a if isinstance(a, str) and a.startswith("#") else "#7DD3FC"
+
+
+def soft_accent(color: str) -> str:
+    """강렬한 원색(빨강·노랑 등)을 다크 글래스 위에 어울리는 부드러운 색으로 바꾼다."""
+    c = str(color or "").strip().lower()
+    mapping = {
+        "#ef4444": SOFT_ROSE, "#dc2626": SOFT_ROSE, "#b91c1c": SOFT_ROSE,
+        "#f59e0b": SOFT_AMBER, "#facc15": SOFT_AMBER, "#fbbf24": SOFT_AMBER,
+        "#22c55e": SOFT_GREEN, "#16a34a": SOFT_GREEN, "#34d399": SOFT_GREEN,
+        "#38bdf8": SOFT_SKY, "#0ea5e9": SOFT_SKY,
+    }
+    return mapping.get(c, color if isinstance(color, str) and color.startswith("#") else SOFT_SKY)
+
+
+def rr_points(x1: float, y1: float, x2: float, y2: float, r: float) -> list:
+    """둥근 사각형 폴리곤 좌표 (tk Canvas create_polygon(smooth=True) 용)."""
+    r = max(0.0, min(float(r), (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+    return [
+        x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+        x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+        x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+    ]
+
+
+def _no_activate(win) -> None:
+    """Windows: 마스코트 창을 클릭해도 메인 입력창 포커스를 뺏지 않게 한다."""
+    if not IS_WIN:
+        return
+    try:
+        import ctypes
+
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        GWL_EXSTYLE = -20
+        WS_EX_NOACTIVATE = 0x08000000
+        WS_EX_TOOLWINDOW = 0x00000080
+        style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+    except Exception:
+        pass
+
+
+if tk is not None:
+    class RoundedButton(tk.Canvas):
+        """둥근 모서리 플랫 버튼 — 기본 tk.Button 의 투박한 입체 테두리를 대신한다."""
+
+        def __init__(self, parent, text, command=None, *, height=32, radius=16, fill=GLASS_HI,
+                     hover=GLASS_DIM, fg=TEXT, border=None, font=None, padx=14, **kw):
+            parent_bg = GLASS
+            try:
+                parent_bg = parent.cget("bg")
+            except Exception:
+                pass
+            super().__init__(parent, width=10, height=height, bg=parent_bg, highlightthickness=0, bd=0,
+                             cursor="hand2", **kw)
+            self._text = str(text)
+            self._command = command
+            self._fill = fill
+            self._hover = hover
+            self._fg = fg
+            self._border = border
+            self._radius = radius
+            self._padx = padx
+            self._height = height
+            self._font = font or kfont(9, True)
+            self._enabled = True
+            self._w = self._measure() + padx * 2
+            self.configure(width=self._w)
+            self.bind("<Button-1>", self._click)
+            self.bind("<Enter>", lambda e: self._hover_on())
+            self.bind("<Leave>", lambda e: self._hover_off())
+            self._draw(self._fill)
+
+        def _measure(self):
+            try:
+                import tkinter.font as tkfont
+
+                fam = "Malgun Gothic" if IS_WIN else ("Apple SD Gothic Neo" if IS_MAC else "Noto Sans CJK KR")
+                f = tkfont.Font(family=fam, size=self._font[1],
+                                weight="bold" if len(self._font) > 2 and self._font[2] == "bold" else "normal")
+                return int(f.measure(self._text)) + 4
+            except Exception:
+                return len(self._text) * 9
+
+        def _draw(self, fill):
+            try:
+                self.delete("all")
+            except Exception:
+                pass
+            w, h = self._w, self._height
+            pts = rr_points(1, 1, w - 1, h - 1, min(self._radius, h / 2))
+            edge = self._border or fill
+            self.create_polygon(pts, smooth=True, splinesteps=24, fill=fill, outline=edge, width=1)
+            fg = self._fg if self._enabled else TEXT_FAINT
+            self.create_text(w / 2, h / 2, text=self._text, fill=fg, font=self._font)
+
+        def _click(self, _e=None):
+            if self._enabled and self._command is not None:
+                try:
+                    self._command()
+                except Exception:
+                    traceback.print_exc()
+
+        def _hover_on(self):
+            if self._enabled:
+                self._draw(self._hover)
+
+        def _hover_off(self):
+            self._draw(self._fill)
+
+        def set_text(self, text):
+            self._text = str(text)
+            self._w = max(self._w, self._measure() + self._padx * 2)
+            self.configure(width=self._w)
+            self._draw(self._fill)
+
+        def set_enabled(self, flag):
+            self._enabled = bool(flag)
+            try:
+                self.configure(cursor="hand2" if flag else "arrow")
+            except Exception:
+                pass
+            self._draw(self._fill if flag else mix_color(self._fill, GLASS, 0.55))
+else:  # pragma: no cover - tkinter 없는 테스트 환경
+    RoundedButton = None
+
+
+def make_chip(parent, text, command=None, *, selected=False, accent=SOFT_SKY, font=None, padx=9, pady=3):
+    """다크 글래스 위의 작은 선택 칩 (라운드 대신 플랫하지만 납작하고 조용한 모양)."""
+    f = font or kfont(8, True if selected else False)
+    lbl = tk.Label(
+        parent, text=text,
+        bg=accent if selected else GLASS_HI,
+        fg="#081120" if selected else TEXT_DIM,
+        font=f, padx=padx, pady=pady, cursor="hand2",
+    )
+    lbl._accent = accent
+    lbl._base_font = f
+    lbl._selected = bool(selected)
+    if command is not None:
+        lbl.bind("<Button-1>", lambda e: command())
+        lbl.bind("<Enter>", lambda e: None if getattr(lbl, "_selected", False) else lbl.configure(bg=GLASS_DIM, fg=TEXT))
+        lbl.bind("<Leave>", lambda e: None if getattr(lbl, "_selected", False) else lbl.configure(bg=GLASS_HI, fg=TEXT_DIM))
+    return lbl
+
+
+def style_chip(lbl, selected, accent=None) -> None:
+    try:
+        acc = accent or getattr(lbl, "_accent", SOFT_SKY)
+        lbl._accent = acc
+        lbl._selected = bool(selected)
+        bf = getattr(lbl, "_base_font", kfont(8, False))
+        lbl.configure(bg=acc if selected else GLASS_HI, fg="#081120" if selected else TEXT_DIM,
+                      font=(bf[0], bf[1], "bold" if selected else "normal"))
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# 마스코트 창 (v2.0) — 작은 frameless 캐릭터 + 말풍선
+#   · 상태를 이모지 없이 눈·입 모양·움직임으로 보여 준다 (대기/듣는 중/일하는 중/완료/오류)
+#   · 드래그로 옮기고, 두 번 클릭하면 숨긴다. 위치는 config.json 에 저장된다.
+# ---------------------------------------------------------------------------
+class MascotWindow:
+    WIN_W, WIN_H = 268, 172
+    BODY = 96
+    CHROMA = "#ff00ff"
+    INK = "#1B2740"
+
+    def __init__(self, root, app, character, visible=True, pos=None):
+        self.root = root
+        self.app = app
+        self.char = character
+        self.visible = bool(visible)
+        self._photo = None
+        self._state = "idle"
+        self._bubble_text = ""
+        self._bubble_until = 0.0
+        self._blink_until = 0.0
+        self._next_blink = time.time() + 2.6
+        self._drag = {"x": 0, "y": 0}
+        self._moved = False
+        self._cx = self.WIN_W // 2
+        self._cy = self.WIN_H - 8 - self.BODY // 2
+        bg = self.CHROMA if IS_WIN else GLASS
+        self._win = tk.Toplevel(root)
+        self._win.overrideredirect(True)
+        try:
+            self._win.configure(bg=bg)
+            self._win.attributes("-topmost", True)
+        except Exception:
+            pass
+        if IS_WIN:
+            try:
+                self._win.wm_attributes("-transparentcolor", self.CHROMA)
+            except Exception:
+                pass
+        self.canvas = tk.Canvas(self._win, width=self.WIN_W, height=self.WIN_H, bg=bg, highlightthickness=0, bd=0)
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Double-Button-1>", self._on_double)
+        self.set_character(character, greet=False)
+        self._place(pos)
+        if self.visible:
+            self.show()
+        else:
+            self.hide()
+        self._tick()
+
+    # -- 창 관리 ------------------------------------------------------------
+    def _place(self, pos=None):
+        try:
+            sw = self._win.winfo_screenwidth()
+            sh = self._win.winfo_screenheight()
+        except Exception:
+            sw, sh = 1920, 1080
+        x = y = None
+        if isinstance(pos, (list, tuple)) and len(pos) == 2:
+            try:
+                x, y = int(pos[0]), int(pos[1])
+            except Exception:
+                x = y = None
+        if x is None:
+            x = max(12, sw - self.WIN_W - 28)
+            y = max(12, sh - self.WIN_H - 96)
+        x = max(0, min(sw - self.WIN_W, x))
+        y = max(0, min(sh - self.WIN_H, y))
+        try:
+            self._win.geometry(f"{self.WIN_W}x{self.WIN_H}+{x}+{y}")
+        except Exception:
+            pass
+
+    def show(self):
+        self.visible = True
+        try:
+            self._win.deiconify()
+            self._win.lift()
+            self._win.attributes("-topmost", True)
+            _no_activate(self._win)
+        except Exception:
+            pass
+
+    def hide(self):
+        self.visible = False
+        try:
+            self._win.withdraw()
+        except Exception:
+            pass
+
+    # -- 캐릭터 / 상태 / 말풍선 -------------------------------------------
+    def set_character(self, char, greet=True):
+        self.char = char
+        self._photo = None
+        # 기본 자모(ㅊ·ㅇ·ㄱ·ㄴ·ㅎ·ㅋ)는 Canvas 벡터로 그린다(투명 색 열쇠 가장자리 깨짐 없음).
+        # 사용자가 PNG만 넣어 추가한 새 글자는 이미지 파일을 그대로 읽는다.
+        if str(char.get("glyph") or "") in GLYPH_STROKES:
+            self._photo = None
+        else:
+            try:
+                img_path = CHARACTERS_DIR / str(char.get("image") or "")
+                if img_path.suffix.lower() in (".png", ".gif") and img_path.exists() and Image is not None:
+                    from PIL import ImageTk
+
+                    im = Image.open(img_path).convert("RGBA")
+                    im = im.resize((self.BODY, self.BODY), Image.LANCZOS)
+                    self._photo = ImageTk.PhotoImage(im, master=self._win)
+            except Exception:
+                self._photo = None
+        if greet:
+            self.say(persona_line(char, "greeting", rng=random), mood="greeting")
+        self._redraw()
+
+    def set_state(self, state):
+        self._state = state if state in ("idle", "listening", "working", "done", "error") else "idle"
+        self._redraw()
+
+    def say(self, text, mood=None, ms=4200):
+        if mood in ("idle", "greeting"):
+            self._state = "idle"
+        elif mood in ("listening", "working", "done", "error"):
+            self._state = mood
+        elif mood in ("thinking", "ack"):
+            self._state = "idle" if mood == "ack" else "working"
+        self._bubble_text = str(text or "").strip()
+        self._bubble_until = time.time() + max(0.6, ms / 1000.0)
+        self._redraw()
+
+    # -- 드래그 · 숨기기 ----------------------------------------------------
+    def _on_press(self, e):
+        self._drag["x"] = e.x_root - self._win.winfo_x()
+        self._drag["y"] = e.y_root - self._win.winfo_y()
+        self._moved = False
+
+    def _on_drag(self, e):
+        self._moved = True
+        try:
+            self._win.geometry(f"+{e.x_root - self._drag['x']}+{e.y_root - self._drag['y']}")
+        except Exception:
+            pass
+
+    def _on_release(self, _e=None):
+        if self._moved:
+            try:
+                x, y = self._win.winfo_x(), self._win.winfo_y()
+                if self.app is not None:
+                    self.app.on_mascot_moved(x, y)
+                    self.app._focus_entry()
+            except Exception:
+                pass
+        self._moved = False
+
+    def _on_double(self, _e=None):
+        self.hide()
+        if self.app is not None:
+            try:
+                self.app.on_mascot_visibility(False)
+            except Exception:
+                pass
+
+    # -- 그리기 -------------------------------------------------------------
+    def _tick(self):
+        try:
+            now = time.time()
+            if now >= self._next_blink:
+                self._blink_until = now + 0.13
+                self._next_blink = now + random.uniform(2.6, 5.2)
+            if self.visible:
+                self._redraw(now)
+            self._win.after(60, self._tick)
+        except Exception:
+            pass
+
+    def _redraw(self, now=None):
+        try:
+            now = time.time() if now is None else now
+            c = self.canvas
+            c.delete("frame")
+            col = self.char.get("color", SOFT_SKY)
+            self._draw_bubble(c, now, col)
+            bob, dx = self._motion(now)
+            bx = self._cx - self.BODY / 2.0 + dx
+            by = self._cy - self.BODY / 2.0 + bob
+            if self._state == "error":
+                by += 3.0
+            if not self._draw_vector_body(c, bx, by, col):
+                if self._photo is not None:
+                    c.create_image(self._cx + dx, self._cy + bob + (3.0 if self._state == "error" else 0.0),
+                                   image=self._photo, tags=("frame",))
+                else:
+                    self._draw_fallback_body(c, bx, by, col)
+            self._draw_face_plate(c, bx, by)
+            self._draw_face(c, bx, by, now)
+            self._draw_extras(c, now, col)
+        except Exception:
+            pass
+
+    def _motion(self, now):
+        st = self._state
+        if st == "listening":
+            return math.sin(now * math.tau / 1.8) * 2.2, math.sin(now * math.tau / 2.6) * 1.2
+        if st == "working":
+            return -abs(math.sin(now * math.tau / 0.95)) * 2.8, 0.0
+        if st == "done":
+            return math.sin(now * math.tau / 1.25) * 3.0, 0.0
+        if st == "error":
+            return 0.0, 0.0
+        return math.sin(now * math.tau / 3.6) * 1.7, 0.0
+
+    def _draw_vector_body(self, c, bx, by, col) -> bool:
+        glyph = str(self.char.get("glyph") or "")
+        specs = GLYPH_STROKES.get(glyph)
+        if not specs:
+            return False
+        k = self.BODY / 200.0
+        deep = self.char.get("deep") or mix_color(col, "#000000", 0.32)
+        light = self.char.get("light") or mix_color(col, "#ffffff", 0.65)
+        hi = mix_color(light, col, 0.30)
+
+        def sx(x):
+            return bx + float(x) * k
+
+        def sy(y):
+            return by + float(y) * k
+
+        # 은은한 그림자 (stipple 로 반투명 느낌)
+        c.create_oval(self._cx - 34, by + 86 * k + 6, self._cx + 34, by + 86 * k + 18,
+                      fill="#050B16", outline="", stipple="gray25", tags=("frame",))
+        # 진한 외곽선 → 본색
+        for delta, paint in ((14, deep), (0, col)):
+            for sp in specs:
+                w = (sp["w"] + delta) * k
+                if sp["kind"] == "line":
+                    pts = []
+                    for (x, y) in sp["pts"]:
+                        pts.extend((sx(x), sy(y)))
+                    c.create_line(*pts, width=max(2, int(round(w))), fill=paint,
+                                  capstyle="round", joinstyle="round", tags=("frame",))
+                else:
+                    cx0, cy0 = sx(sp["c"][0]), sy(sp["c"][1])
+                    rr = sp["r"] * k
+                    c.create_oval(cx0 - rr, cy0 - rr, cx0 + rr, cy0 + rr, outline=paint,
+                                  width=max(2, int(round(w))), fill="", tags=("frame",))
+        # 하이라이트
+        for sp in specs:
+            if sp["kind"] == "line":
+                pts = []
+                off = -sp["w"] * 0.22
+                for (x, y) in sp["pts"]:
+                    pts.extend((sx(x + off * 0.6), sy(y + off)))
+                c.create_line(*pts, width=max(1, int(round(sp["w"] * 0.22 * k))), fill=hi,
+                              capstyle="round", joinstyle="round", tags=("frame",))
+            else:
+                cx0, cy0 = sx(sp["c"][0]), sy(sp["c"][1])
+                rr = (sp["r"] - sp["w"] * 0.24) * k
+                c.create_arc(cx0 - rr, cy0 - rr, cx0 + rr, cy0 + rr, start=105, extent=62,
+                             style="arc", outline=hi, width=max(1, int(round(sp["w"] * 0.26 * k))),
+                             tags=("frame",))
+        # 반짝이 점
+        for (px, py, pr) in GLYPH_SPOTS.get(glyph, []):
+            c.create_oval(sx(px - pr), sy(py - pr), sx(px + pr), sy(py + pr), fill="#FFFFFF",
+                          outline="", tags=("frame",))
+        return True
+
+    def _draw_face_plate(self, c, bx, by):
+        """옅은 얼굴 받침 — PNG 자산과 같은 모양을 Canvas 로 그린다 (어떤 배경에서도 눈·입이 또렷)."""
+        face = self.char.get("face") or {}
+        el = face.get("eye_l", [0.42, 0.5])
+        er = face.get("eye_r", [0.58, 0.5])
+        mo = face.get("mouth", [0.5, 0.6])
+        rad = float(face.get("eye_rad", 0.036)) * self.BODY
+        fx = bx + (el[0] + er[0]) / 2.0 * self.BODY
+        ey = by + (el[1] + er[1]) / 2.0 * self.BODY
+        my = by + mo[1] * self.BODY
+        fcy = (ey + my) / 2.0
+        rx = abs(er[0] - el[0]) / 2.0 * self.BODY + rad * 1.45
+        ry = abs(my - ey) / 2.0 + rad * 1.75
+        # 고리 글자(ㅇ·ㅎ)는 구멍 안에 받침이 들어가도록 살짝 줄인다
+        specs = GLYPH_STROKES.get(str(self.char.get("glyph") or "")) or []
+        rings = [sp for sp in specs if sp["kind"] == "ring"]
+        if rings:
+            ring = rings[-1]
+            k = self.BODY / 200.0
+            rcx = bx + ring["c"][0] * k
+            rcy = by + ring["c"][1] * k
+            r_hole = max(4.0, (ring["r"] - ring["w"] / 2.0 - 1.5) * k)
+            off = abs(fcy - rcy)
+            avail = max(2.0, r_hole - off - 1.0)
+            f = min(1.0, avail / max(ry, 1.0), (r_hole * 0.95) / max(rx, 1.0))
+            rx *= f
+            ry *= f
+            fx = rcx
+        light = self.char.get("light") or mix_color(self.char.get("color", SOFT_SKY), "#ffffff", 0.7)
+        c.create_oval(fx - rx, fcy - ry, fx + rx, fcy + ry, fill=light, outline="", tags=("frame",))
+
+    def _draw_fallback_body(self, c, bx, by, col):
+        deep = self.char.get("deep", mix_color(col, "#000000", 0.3))
+        c.create_polygon(rr_points(bx + 8, by + 8, bx + self.BODY - 8, by + self.BODY - 8, 28),
+                         smooth=True, splinesteps=24, fill=col, outline=deep, width=3, tags=("frame",))
+        c.create_text(bx + self.BODY / 2, by + self.BODY / 2 - 4, text=self.char.get("glyph", "ㅇ"),
+                      fill="#ffffff", font=kfont(28, True), tags=("frame",))
+
+    def _draw_face(self, c, bx, by, now):
+        face = self.char.get("face") or {}
+        el = face.get("eye_l", [0.42, 0.5])
+        er = face.get("eye_r", [0.58, 0.5])
+        mo = face.get("mouth", [0.5, 0.6])
+        rad = float(face.get("eye_rad", 0.036)) * self.BODY
+        ex1, ey1 = bx + el[0] * self.BODY, by + el[1] * self.BODY
+        ex2, ey2 = bx + er[0] * self.BODY, by + er[1] * self.BODY
+        mx, my = bx + mo[0] * self.BODY, by + mo[1] * self.BODY
+        ink = self.INK
+        st = self._state
+        blinking = now < self._blink_until and st not in ("error",)
+        if st == "done":
+            for (ex, ey) in ((ex1, ey1), (ex2, ey2)):
+                c.create_arc(ex - rad * 1.15, ey - rad * 1.05, ex + rad * 1.15, ey + rad * 1.25,
+                             start=20, extent=140, style="arc", outline=ink, width=2, tags=("frame",))
+        elif st == "error":
+            for (ex, ey) in ((ex1, ey1), (ex2, ey2)):
+                c.create_arc(ex - rad, ey - rad * 0.8, ex + rad, ey + rad * 1.1,
+                             start=200, extent=140, style="arc", outline=ink, width=2, tags=("frame",))
+        elif st == "working":
+            for (ex, ey) in ((ex1, ey1), (ex2, ey2)):
+                c.create_line(ex - rad * 0.9, ey + rad * 0.15, ex + rad * 0.9, ey - rad * 0.15,
+                              fill=ink, width=2, tags=("frame",))
+        else:
+            r = rad * (1.18 if st == "listening" else 1.0)
+            ry = r * (0.12 if blinking else 1.0)
+            for (ex, ey) in ((ex1, ey1), (ex2, ey2)):
+                c.create_oval(ex - r, ey - ry, ex + r, ey + ry, fill=ink, outline="", tags=("frame",))
+                if not blinking and ry > 1.0:
+                    c.create_oval(ex - r * 0.42, ey - ry * 0.58, ex + r * 0.08, ey - ry * 0.12,
+                                  fill="#ffffff", outline="", tags=("frame",))
+        # 입
+        if st == "error":
+            c.create_arc(mx - rad * 1.35, my - rad * 0.5, mx + rad * 1.35, my + rad * 1.5,
+                         start=200, extent=140, style="arc", outline=ink, width=2, tags=("frame",))
+        elif st == "working":
+            c.create_line(mx - rad * 0.8, my, mx + rad * 0.8, my, fill=ink, width=2, tags=("frame",))
+        elif st == "listening":
+            c.create_oval(mx - rad * 0.5, my - rad * 0.25, mx + rad * 0.5, my + rad * 0.55,
+                          outline=ink, width=2, tags=("frame",))
+        elif st == "done":
+            c.create_arc(mx - rad * 1.7, my - rad * 1.2, mx + rad * 1.7, my + rad * 1.4,
+                         start=15, extent=150, style="arc", outline=ink, width=2, tags=("frame",))
+        else:
+            c.create_arc(mx - rad * 1.45, my - rad * 1.0, mx + rad * 1.45, my + rad * 1.25,
+                         start=20, extent=140, style="arc", outline=ink, width=2, tags=("frame",))
+
+    def _draw_extras(self, c, now, col):
+        st = self._state
+        if st == "working":
+            for i in range(3):
+                ph = (now * 2.4 + i * 0.35) % 1.0
+                r = 1.6 + 1.2 * math.sin(ph * math.pi)
+                dx = self._cx + 40 + i * 9
+                dy = self._cy - 50 - ph * 6
+                c.create_oval(dx - r, dy - r, dx + r, dy + r, fill=col, outline="", tags=("frame",))
+        elif st == "done":
+            for i, (dx, dy) in enumerate(((46, -44), (54, -28), (38, -58))):
+                r = 1.6 + 1.1 * abs(math.sin(now * 4.0 + i))
+                c.create_oval(self._cx + dx - r, self._cy + dy - r, self._cx + dx + r, self._cy + dy + r,
+                              fill=col, outline="", tags=("frame",))
+        elif st == "listening":
+            # 귀 옆에 작은 파동 점 두 개
+            for i in range(2):
+                ph = (now * 2.0 + i * 0.5) % 1.0
+                r = 1.4 + 2.2 * math.sin(ph * math.pi)
+                dx = self._cx + 49 + i * 7
+                dy = self._cy - 8 - i * 4
+                c.create_oval(dx - r, dy - r, dx + r, dy + r, outline=col, width=1.4, tags=("frame",))
+
+    def _draw_bubble(self, c, now, col):
+        text = self._bubble_text
+        if not text or now >= self._bubble_until:
+            return
+        lines = []
+        for para in text.split("\n"):
+            lines.extend(textwrap.wrap(para, width=18) or [""])
+        lines = lines[:4]
+        fs = 9
+        w = min(self.WIN_W - 10, max(120, max((len(x) for x in lines), default=8) * fs * 1.15 + 26))
+        line_h = fs + 8
+        h = len(lines) * line_h + 14
+        bx = (self.WIN_W - w) / 2.0
+        by = 4.0
+        edge = soft_accent(col)
+        c.create_polygon(rr_points(bx, by, bx + w, by + h, 13), smooth=True, splinesteps=24,
+                         fill=GLASS, outline=edge, width=2, tags=("frame",))
+        # 꼬리
+        tip_x = self._cx
+        c.create_polygon(tip_x - 7, by + h - 1, tip_x + 7, by + h - 1, tip_x, by + h + 9,
+                         fill=GLASS, outline=edge, width=2, tags=("frame",))
+        c.create_line(tip_x - 5, by + h + 1, tip_x + 5, by + h + 1, fill=GLASS, width=3, tags=("frame",))
+        c.create_text(bx + w / 2.0, by + h / 2.0, text="\n".join(lines), fill=TEXT,
+                      font=kfont(fs, True), justify="center", tags=("frame",))
+
+
+# ---------------------------------------------------------------------------
+# 메인 앱 (v2.0 Skydive 스타일 컴팩트 오버레이)
 # ---------------------------------------------------------------------------
 class WingTapApp:
     COLORS = [
@@ -1406,6 +2325,8 @@ class WingTapApp:
         ("핑크", "#f472b6"), ("주황", "#fb923c"), ("노랑", "#facc15"),
     ]
     SPEEDS = [("느리게", 0.6), ("보통", 1.0), ("빠르게", 1.6)]
+    ORB_COLORS = {"idle": SOFT_SKY, "listening": SOFT_GREEN, "working": SOFT_AMBER, "done": SOFT_GREEN, "error": SOFT_ROSE}
+    MASCOT_STATES = {"idle", "listening", "working", "done", "error"}
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -1418,482 +2339,589 @@ class WingTapApp:
         self.stop_event = threading.Event()
         self.busy = False
         self._drag = {"x": 0, "y": 0}
-        self._mini_drag = {"x": 0, "y": 0}
         self._ph_active = False
-        self._mini_visible = False
+        self._collapsed = False
+        self._auto_collapsed = False
+        self._show_settings = False
+        self._show_memory = False
+        self._errored = False
+        self._orb_state = "idle"
+        self._orb_phase = 0.0
+        self._orb_job = True
+        self._log_lines = []
         self.history = []
-        self.current_page = "chat"
-        self.pages = {}
-        self.tab_btns = {}
+        self._history_idx = -1
+        self._window_alive = True
+
+        self.characters = load_characters()
+        self.character = get_character(self.cfg.get("character"), self.characters)
+        apply_character_to_config(self.cfg, self.character["id"], self.characters)
 
         self.overlay = Overlay(root)
         self.overlay.set_cursor_style(self.cfg.get("cursor_color"), self.cfg.get("cursor_speed"))
         self._build_ui()
-        self._build_mini_bar()
+        mascot_pos = self.cfg.get("mascot_pos") or self._default_mascot_pos()
+        self.mascot = MascotWindow(root, self, self.character,
+                                   visible=bool(self.cfg.get("mascot_visible", True)), pos=mascot_pos)
 
         self.esc_guard = EscGuard(self._on_esc_triple)
         self.esc_guard.start()
 
-        self.set_status("준비 완료! 무엇을 해 줄까요? · Esc 3번 연타 = 비상정지")
+        self._set_orb("idle")
+        self._refresh_key_status()
+        self._greet()
         self.refresh_memory_view()
+        try:
+            self.root.after(60, self._orb_tick)
+        except Exception:
+            pass
 
-    # -- UI (Muse 스타일: 왼쪽 사이드바 + 오른쪽 3탭) -------------------------
+    # =====================================================================
+    # 1) UI 구성 — 작은 떠 있는 다크 글래스 오버레이 (사이드바 없음)
+    # =====================================================================
+    def _icon_button(self, parent, text, command):
+        lbl = tk.Label(parent, text=text, bg=GLASS, fg=TEXT_DIM, font=kfont(8, True), padx=7, pady=4, cursor="hand2")
+        lbl.bind("<Button-1>", lambda e: command())
+        lbl.bind("<Enter>", lambda e: lbl.configure(fg=TEXT))
+        lbl.bind("<Leave>", lambda e: lbl.configure(fg=TEXT_DIM))
+        return lbl
+
     def _build_ui(self):
         r = self.root
         r.title(APP_NAME)
         r.overrideredirect(True)
-        r.configure(bg=PANEL)
-        W, H = 1000, 640
-        sx = max(0, (r.winfo_screenwidth() - W) // 2)
-        sy = max(0, (r.winfo_screenheight() - H) // 2)
-        r.geometry(f"{W}x{H}+{sx}+{sy}")
+        self.W = 536
+        self._chroma = Overlay.CHROMA if IS_WIN else GLASS
+        r.configure(bg=self._chroma)
+        if IS_WIN:
+            try:
+                r.wm_attributes("-transparentcolor", Overlay.CHROMA)
+            except Exception:
+                pass
+        try:
+            r.attributes("-topmost", True)
+        except Exception:
+            pass
+        try:
+            r.attributes("-alpha", 0.97)
+        except Exception:
+            pass
 
-        outer = tk.Frame(r, bg=SKY)
-        outer.pack(fill="both", expand=True)
-        body = tk.Frame(outer, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=2, pady=2)
-        body.pack_propagate(False)
+        # 창 위치: 저장된 [x, bottom] 또는 화면 아래 가운데 (작업 표시줄 위)
+        sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
+        self._left_x = max(0, (sw - self.W) // 2)
+        self._bottom_y = sh - 86
+        saved = self.cfg.get("window_pos")
+        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+            try:
+                self._left_x, self._bottom_y = int(saved[0]), int(saved[1])
+            except Exception:
+                pass
+        self._win_h = 0
 
-        # ---------------- 왼쪽 사이드바 ----------------
-        self.sidebar = tk.Frame(body, bg="#0d1626", width=232)
-        self.sidebar.pack(side="left", fill="y")
-        self.sidebar.pack_propagate(False)
+        self.bg_canvas = tk.Canvas(r, bg=self._chroma, highlightthickness=0, bd=0)
+        self.bg_canvas.place(x=0, y=0, relwidth=1, relheight=1)
 
-        brand = tk.Frame(self.sidebar, bg="#0d1626")
-        brand.pack(fill="x", padx=14, pady=(14, 4))
-        self.logo = tk.Label(brand, text="🪽 WingTap", bg="#0d1626", fg=SKY, font=kfont(15, True))
-        self.logo.pack(side="left")
-        close_btn = tk.Label(brand, text="✕", bg="#0d1626", fg=MUTED, font=kfont(12, True), cursor="hand2", padx=4)
-        close_btn.pack(side="right")
-        close_btn.bind("<Button-1>", lambda e: self.quit())
-        min_btn = tk.Label(brand, text="—", bg="#0d1626", fg=MUTED, font=kfont(12, True), cursor="hand2", padx=4)
-        min_btn.pack(side="right", padx=(0, 6))
-        min_btn.bind("<Button-1>", lambda e: self._minimize_to_mini())
+        self.content = tk.Frame(r, bg=GLASS)
+        self.content.place(x=20, y=12, width=self.W - 40)
 
-        self.mode_badge = tk.Label(self.sidebar, text="무료 AI 조종사", bg=PANEL2, fg=GREEN, font=kfont(9, True), padx=8, pady=2)
-        self.mode_badge.pack(anchor="w", padx=14, pady=(0, 10))
+        # ── 상단 바: orb · 이름 · 모드 · 기억/설정 · 접기 · 닫기 ──
+        top = tk.Frame(self.content, bg=GLASS)
+        top.pack(fill="x")
+        self.topbar = top
 
-        # 메뉴 탭: 💬 채팅 & 조종 / 📜 기억 & 기록 / ⚙️ 설정
-        for key, label in (("chat", "💬 채팅 & 조종"), ("memory", "📜 기억 & 기록"), ("settings", "⚙️ 설정")):
-            b = tk.Button(
-                self.sidebar, text=label, anchor="w", command=lambda k=key: self.show_page(k),
-                bg="#0d1626", fg=FG, activebackground=PANEL2, activeforeground=SKY, relief="flat",
-                font=kfont(11, True), padx=14, pady=9, cursor="hand2", bd=0,
-            )
-            b.pack(fill="x", padx=8, pady=2)
-            self.tab_btns[key] = b
+        self.orb = tk.Canvas(top, width=26, height=26, bg=GLASS, highlightthickness=0, bd=0)
+        self.orb.pack(side="left", padx=(0, 7))
+        self.title_lbl = tk.Label(top, text="WingTap", bg=GLASS, fg=TEXT, font=kfont(11, True))
+        self.title_lbl.pack(side="left")
+        self.mode_badge = tk.Label(top, text="", bg=GLASS_HI, fg=SOFT_SKY, font=kfont(8, True), padx=8, pady=2)
+        self.mode_badge.pack(side="left", padx=(9, 0))
 
-        tk.Label(self.sidebar, text="최근 실행", bg="#0d1626", fg=MUTED, font=kfont(9, True), anchor="w").pack(
-            fill="x", padx=16, pady=(14, 2)
-        )
-        self.hist_list = tk.Listbox(
-            self.sidebar, bg="#0a1426", fg=FG, selectbackground=PANEL2, selectforeground=SKY,
-            highlightthickness=0, bd=0, font=kfont(9, False), activestyle="none", height=8,
-        )
-        self.hist_list.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-        self.hist_list.bind("<Double-Button-1>", self._on_history_pick)
+        self._close_btn = self._icon_button(top, "×", self.quit)
+        self._close_btn.pack(side="right", padx=(2, 0))
+        self._min_btn = self._icon_button(top, "–", self.toggle_mini)
+        self._min_btn.pack(side="right", padx=(2, 0))
+        self.btn_settings = self._icon_button(top, "설정", self.toggle_settings)
+        self.btn_settings.pack(side="right", padx=(2, 0))
+        self.btn_memory = self._icon_button(top, "기억", self.toggle_memory)
+        self.btn_memory.pack(side="right", padx=(2, 0))
 
-        self.btn_mini_toggle = tk.Button(
-            self.sidebar, text="🗂 미니바 보이기", command=self.toggle_mini, bg=PANEL2, fg=SKY,
-            activebackground="#26385a", activeforeground=SKY, relief="flat", font=kfont(9, True),
-            padx=8, pady=6, cursor="hand2", bd=0,
-        )
-        self.btn_mini_toggle.pack(fill="x", padx=10, pady=(2, 4))
-
-        self.btn_stop_side = tk.Button(
-            self.sidebar, text="■ 비상 정지 (Esc×3)", command=self.request_stop, bg=DANGER, fg="#ffffff",
-            activebackground="#b91c1c", activeforeground="#ffffff", relief="flat", font=kfont(9, True),
-            padx=8, pady=6, cursor="hand2", bd=0,
-        )
-        self.btn_stop_side.pack(fill="x", padx=10, pady=(0, 6))
-
-        self.status_var = tk.StringVar(value="")
-        self.status_lbl = tk.Label(
-            self.sidebar, textvariable=self.status_var, bg="#0d1626", fg=MUTED, font=kfont(8, False),
-            anchor="w", justify="left", wraplength=212,
-        )
-        self.status_lbl.pack(fill="x", padx=12, pady=(0, 10))
-
-        # 사이드바를 잡고 창 이동
-        for w in (self.sidebar, brand, self.logo, self.mode_badge):
+        for w in (top, self.orb, self.title_lbl, self.mode_badge):
             w.bind("<Button-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<ButtonRelease-1>", self._drag_end)
 
-        # ---------------- 오른쪽 메인 영역 ----------------
-        self.main_frame = tk.Frame(body, bg=PANEL)
-        self.main_frame.pack(side="left", fill="both", expand=True)
-
-        self.pages = {
-            "chat": self._build_chat_page(self.main_frame),
-            "memory": self._build_memory_page(self.main_frame),
-            "settings": self._build_settings_page(self.main_frame),
-        }
-        self.show_page("chat")
-
-    def _build_chat_page(self, parent):
-        page = tk.Frame(parent, bg=PANEL)
-        head = tk.Frame(page, bg=PANEL)
-        head.pack(fill="x", padx=18, pady=(14, 4))
-        tk.Label(head, text="💬 채팅 & 조종", bg=PANEL, fg=FG, font=kfont(15, True)).pack(side="left")
-        tk.Label(head, text="말하거나 적으면 AI가 화면을 보고 대신 해요", bg=PANEL, fg=MUTED, font=kfont(9, False)).pack(side="left", padx=(10, 0))
-
-        self.chat_box = tk.Frame(page, bg="#0a1426", highlightthickness=1, highlightbackground="#24365a")
-        self.chat_box.pack(fill="both", expand=True, padx=18, pady=(8, 8))
-        self.chat_text = tk.Text(
-            self.chat_box, bg="#0a1426", fg=FG, insertbackground=SKY, relief="flat", bd=0, wrap="word",
-            font=kfont(10, False), padx=12, pady=10, state="disabled", cursor="arrow",
-        )
-        self.chat_text.pack(side="left", fill="both", expand=True)
-        chat_scroll = tk.Scrollbar(self.chat_box, command=self.chat_text.yview, bg=PANEL2, troughcolor="#0a1426", bd=0, highlightthickness=0)
-        chat_scroll.pack(side="right", fill="y")
-        self.chat_text.configure(yscrollcommand=chat_scroll.set)
-        self.chat_text.tag_configure("user", foreground=FG, font=kfont(10, True), spacing1=8, spacing3=2)
-        self.chat_text.tag_configure("bot", foreground="#bae6fd", font=kfont(10, False), lmargin1=10, lmargin2=10, spacing3=4)
-        self.chat_text.tag_configure("sys", foreground=MUTED, font=kfont(9, False), spacing3=4)
-        self.chat_text.tag_configure("ok", foreground=GREEN, font=kfont(10, True), spacing3=4)
-        self.chat_text.configure(state="normal")
-        self.chat_text.insert(
-            "end",
-            "🪽 WingTap: 안녕! 나는 WingTap이야.\n"
-            "\"유튜브 켜서 영상 틀어줘\", \"메모장에 숙제 적어줘\" 처럼 말해 봐!\n",
-            "bot",
-        )
-        self.chat_text.configure(state="disabled")
-
-        chips = tk.Frame(page, bg=PANEL)
-        chips.pack(fill="x", padx=18, pady=(0, 6))
-        for text in ("유튜브 켜서 영상 틀어줘", "메모장에 숙제 적어줘", "계산기 켜", "볼륨 올려", "스크린샷 찍어줘"):
-            c = tk.Button(
-                chips, text=text, command=lambda t=text: self.quick_chip(t), bg=PANEL2, fg=FG,
-                activebackground="#26385a", activeforeground=SKY, relief="flat", font=kfont(9, False),
-                padx=10, pady=4, cursor="hand2", bd=0,
-            )
-            c.pack(side="left", padx=(0, 6))
-
-        bar = tk.Frame(page, bg=PANEL)
-        bar.pack(fill="x", padx=18, pady=(0, 14))
-        self.btn_mic = tk.Button(
-            bar, text="🎤 마이크", command=self.on_mic, bg=PANEL2, fg=FG, activebackground="#26385a",
-            activeforeground=FG, relief="flat", font=kfont(10, True), padx=10, pady=5, cursor="hand2", bd=0,
-        )
-        self.btn_mic.pack(side="left")
-
+        # ── 입력창 (주인공) ──
+        self.input_frame = tk.Frame(self.content, bg=GLASS_INPUT, highlightthickness=1,
+                                    highlightbackground=GLASS_BORDER, highlightcolor=SOFT_SKY)
+        self.input_frame.pack(fill="x", pady=(12, 0))
         self.entry_var = tk.StringVar()
-        self.entry = tk.Entry(
-            bar, textvariable=self.entry_var, bg="#0a1426", fg=FG, insertbackground=SKY,
-            relief="flat", font=kfont(12, False), highlightthickness=1, highlightbackground="#24365a",
-            highlightcolor=SKY,
-        )
-        self.entry.pack(side="left", fill="x", expand=True, padx=8, ipady=6)
+        self.entry = tk.Entry(self.input_frame, textvariable=self.entry_var, bg=GLASS_INPUT, fg=TEXT,
+                              insertbackground=SOFT_SKY, relief="flat", bd=0, highlightthickness=0,
+                              font=kfont(14, False))
+        self.entry.pack(fill="x", padx=15, pady=11)
         self.entry.bind("<Return>", lambda e: self.on_run())
-        self._placeholder_on()
+        self.entry.bind("<Up>", lambda e: self._recall_history(-1))
+        self.entry.bind("<Down>", lambda e: self._recall_history(1))
+        self.entry.bind("<FocusIn>", self._ph_clear)
+        self.entry.bind("<FocusOut>", lambda e: self._placeholder_on())
 
-        self.btn_run = tk.Button(
-            bar, text="▶ 실행", command=self.on_run, bg=GREEN, fg="#052e16", activebackground="#16a34a",
-            activeforeground="#052e16", relief="flat", font=kfont(11, True), padx=14, pady=5, cursor="hand2", bd=0,
-        )
+        # ── 동작 줄 ──
+        row = tk.Frame(self.content, bg=GLASS)
+        row.pack(fill="x", pady=(9, 0))
+        self.btn_run = RoundedButton(row, "실행", command=self.on_run, fill=SOFT_SKY, hover="#B4EBFF",
+                                     fg="#061325", font=kfont(9, True), height=32, padx=17)
         self.btn_run.pack(side="left")
-        self.btn_stop = tk.Button(
-            bar, text="■ 중지", command=self.request_stop, bg=DANGER, fg="#ffffff", activebackground="#b91c1c",
-            activeforeground="#ffffff", relief="flat", font=kfont(11, True), padx=12, pady=5, cursor="hand2", bd=0,
-        )
-        self.btn_stop.pack(side="left", padx=(6, 0))
-        return page
+        self.btn_mic = RoundedButton(row, "마이크", command=self.on_mic, fill=GLASS_HI, hover=GLASS_DIM,
+                                     fg=TEXT, border=GLASS_BORDER, font=kfont(9, True), height=32, padx=14)
+        self.btn_mic.pack(side="left", padx=(7, 0))
+        self.btn_stop = RoundedButton(row, "중지", command=self.request_stop, fill=GLASS_HI, hover="#3A2130",
+                                      fg=SOFT_ROSE, border=GLASS_BORDER, font=kfont(9, True), height=32, padx=14)
+        self.btn_stop.pack(side="left", padx=(7, 0))
+        self.status_var = tk.StringVar(value="")
+        self.status_lbl = tk.Label(row, textvariable=self.status_var, bg=GLASS, fg=TEXT_FAINT,
+                                   font=kfont(8, False), anchor="e")
+        self.status_lbl.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        self.mini_status_var = self.status_var  # 호환
 
-    def _build_memory_page(self, parent):
-        page = tk.Frame(parent, bg=PANEL)
-        head = tk.Frame(page, bg=PANEL)
-        head.pack(fill="x", padx=18, pady=(14, 4))
-        tk.Label(head, text="📜 기억 & 기록", bg=PANEL, fg=FG, font=kfont(15, True)).pack(side="left")
-        tk.Label(head, text="성공한 명령과 별칭을 ~/.wingtap/memory.json 에 저장해 재활용해요", bg=PANEL, fg=MUTED, font=kfont(9, False)).pack(side="left", padx=(10, 0))
+        # ── 빠른 명령 칩 ──
+        self.chips_row = tk.Frame(self.content, bg=GLASS)
+        for text in ("유튜브 켜서 영상 틀어줘", "메모장에 숙제 적어줘", "계산기 켜", "볼륨 올려", "스크린샷 찍어줘"):
+            chip = make_chip(self.chips_row, text, lambda t=text: self.quick_chip(t),
+                             font=kfont(8, False), padx=9, pady=3)
+            chip.pack(side="left", padx=(0, 5))
 
-        box = tk.Frame(page, bg="#0a1426", highlightthickness=1, highlightbackground="#24365a")
-        box.pack(fill="both", expand=True, padx=18, pady=(8, 8))
-        self.memory_text = tk.Text(
-            box, bg="#0a1426", fg=FG, relief="flat", bd=0, wrap="word", font=kfont(10, False),
-            padx=12, pady=10, state="disabled", cursor="arrow",
-        )
-        self.memory_text.pack(side="left", fill="both", expand=True)
-        ms = tk.Scrollbar(box, command=self.memory_text.yview, bg=PANEL2, troughcolor="#0a1426", bd=0, highlightthickness=0)
-        ms.pack(side="right", fill="y")
-        self.memory_text.configure(yscrollcommand=ms.set)
+        # ── 명령 기록 — 아래로 가벼게 쌓이고 오래된 줄은 흐려진다 ──
+        self.log_frame = tk.Frame(self.content, bg=GLASS)
+        self.chat_text = tk.Text(self.log_frame, bg=GLASS, fg=TEXT_DIM, relief="flat", bd=0,
+                                 highlightthickness=0, wrap="word", font=kfont(9, False), height=5,
+                                 padx=2, pady=2, state="disabled", cursor="arrow")
+        self.chat_text.pack(fill="x")
 
-        alias_row = tk.Frame(page, bg=PANEL)
-        alias_row.pack(fill="x", padx=18, pady=(0, 4))
-        tk.Label(alias_row, text="별칭 추가", bg=PANEL, fg=MUTED, font=kfont(9, True)).pack(side="left")
+        # ── 인라인 패널들 (기본은 접힘) ──
+        self._build_memory_panel()
+        self._build_settings_panel()
+
+        self._placeholder_on()
+        self._relayout()
+
+    def _build_memory_panel(self):
+        self.memory_panel = tk.Frame(self.content, bg=GLASS_HI, highlightthickness=1, highlightbackground=GLASS_BORDER)
+        wrap = tk.Frame(self.memory_panel, bg=GLASS_HI)
+        wrap.pack(fill="x", padx=12, pady=10)
+        head = tk.Frame(wrap, bg=GLASS_HI)
+        head.pack(fill="x")
+        tk.Label(head, text="기억 & 기록", bg=GLASS_HI, fg=SOFT_SKY, font=kfont(9, True)).pack(side="left")
+        tk.Label(head, text="~/.wingtap/memory.json", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(7, False)).pack(side="right")
+        self.memory_text = tk.Text(wrap, bg=GLASS_INPUT, fg=TEXT_DIM, relief="flat", bd=0, highlightthickness=0,
+                                   wrap="word", font=kfont(8, False), height=8, padx=8, pady=6,
+                                   state="disabled", cursor="arrow")
+        self.memory_text.pack(fill="x", pady=(7, 7))
+        alias_row = tk.Frame(wrap, bg=GLASS_HI)
+        alias_row.pack(fill="x")
+        tk.Label(alias_row, text="별칭", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(side="left")
         self.alias_name_var = tk.StringVar()
         self.alias_value_var = tk.StringVar()
-        tk.Entry(alias_row, textvariable=self.alias_name_var, width=12, bg="#0a1426", fg=FG, insertbackground=SKY, relief="flat", font=kfont(9, False)).pack(side="left", padx=(6, 4), ipady=4)
-        tk.Label(alias_row, text="→", bg=PANEL, fg=MUTED, font=kfont(9, True)).pack(side="left")
-        tk.Entry(alias_row, textvariable=self.alias_value_var, width=40, bg="#0a1426", fg=FG, insertbackground=SKY, relief="flat", font=kfont(9, False)).pack(side="left", padx=(4, 6), ipady=4, fill="x", expand=True)
-        tk.Button(alias_row, text="＋ 저장", command=self.add_alias_from_ui, bg=PANEL2, fg=SKY, relief="flat", font=kfont(9, True), padx=10, pady=3, cursor="hand2", bd=0).pack(side="left")
+        tk.Entry(alias_row, textvariable=self.alias_name_var, bg=GLASS_INPUT, fg=TEXT, insertbackground=SOFT_SKY,
+                 relief="flat", font=kfont(8, False), width=10).pack(side="left", padx=(6, 4), ipady=4)
+        tk.Label(alias_row, text="→", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(side="left")
+        tk.Entry(alias_row, textvariable=self.alias_value_var, bg=GLASS_INPUT, fg=TEXT, insertbackground=SOFT_SKY,
+                 relief="flat", font=kfont(8, False)).pack(side="left", padx=(4, 6), ipady=4, fill="x", expand=True)
+        make_chip(alias_row, "저장", self.add_alias_from_ui, font=kfont(8, True), padx=9, pady=4).pack(side="left")
+        btns = tk.Frame(wrap, bg=GLASS_HI)
+        btns.pack(fill="x", pady=(8, 0))
+        make_chip(btns, "새로고침", self.refresh_memory_view).pack(side="left")
+        make_chip(btns, "기억 모두 지우기", self.clear_memory).pack(side="left", padx=(6, 0))
+        tk.Label(btns, text="예) 유튜브 → https://www.youtube.com", bg=GLASS_HI, fg=TEXT_FAINT,
+                 font=kfont(7, False)).pack(side="right")
 
-        btns = tk.Frame(page, bg=PANEL)
-        btns.pack(fill="x", padx=18, pady=(4, 14))
-        tk.Button(btns, text="🔄 새로고침", command=self.refresh_memory_view, bg=PANEL2, fg=FG, relief="flat", font=kfont(9, True), padx=12, pady=5, cursor="hand2", bd=0).pack(side="left")
-        tk.Button(btns, text="🗑 기억 모두 지우기", command=self.clear_memory, bg=PANEL2, fg=MUTED, relief="flat", font=kfont(9, True), padx=12, pady=5, cursor="hand2", bd=0).pack(side="left", padx=(6, 0))
-        tk.Label(btns, text="예) 유튜브 → https://www.youtube.com", bg=PANEL, fg=MUTED, font=kfont(8, False)).pack(side="left", padx=(10, 0))
-        return page
+    def _build_settings_panel(self):
+        self.settings_panel = tk.Frame(self.content, bg=GLASS_HI, highlightthickness=1, highlightbackground=GLASS_BORDER)
+        wrap = tk.Frame(self.settings_panel, bg=GLASS_HI)
+        wrap.pack(fill="x", padx=12, pady=10)
 
-    def _build_settings_page(self, parent):
-        page = tk.Frame(parent, bg=PANEL)
-        canvas = tk.Canvas(page, bg=PANEL, highlightthickness=0, bd=0)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb = tk.Scrollbar(page, command=canvas.yview, bg=PANEL2, troughcolor=PANEL, bd=0, highlightthickness=0)
-        sb.pack(side="right", fill="y")
-        canvas.configure(yscrollcommand=sb.set)
-        inner = tk.Frame(canvas, bg=PANEL)
-        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+        def section(text):
+            tk.Label(wrap, text=text, bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(anchor="w", pady=(7, 3))
 
-        tk.Label(inner, text="⚙️ 설정", bg=PANEL, fg=FG, font=kfont(15, True)).pack(anchor="w", padx=18, pady=(14, 8))
-
-        def card(title, sub=""):
-            f = tk.Frame(inner, bg="#0d1626", highlightthickness=1, highlightbackground="#24365a", padx=14, pady=10)
-            f.pack(fill="x", padx=18, pady=(0, 10))
-            if title:
-                tk.Label(f, text=title, bg="#0d1626", fg=SKY, font=kfont(11, True)).pack(anchor="w")
-            if sub:
-                tk.Label(f, text=sub, bg="#0d1626", fg=MUTED, font=kfont(8, False), justify="left", wraplength=660).pack(anchor="w", pady=(2, 4))
-            return f
-
-        # 1) AI API 키 (Gemini · Groq · OpenRouter · OpenAI)
-        c1 = card(
-            "🔑 무료 AI API 키 (Gemini · Groq · OpenRouter · OpenAI)",
-            "Gemini: aistudio.google.com/apikey 에서 무료 발급 (AIza… / AQ.…)\n"
-            "Groq: console.groq.com 에서 무료 발급 (gsk_…, 신용카드 X)\n"
-            "OpenRouter: openrouter.ai/keys (sk-or-…) · OpenAI: platform.openai.com/api-keys (sk-…)\n"
-            "gsk_ → Groq, sk-or- → OpenRouter, sk- → OpenAI, 그 외(AIza…/AQ.…) → Gemini로 자동 연결돼요. 키는 ~/.wingtap/config.json 에만 저장됩니다.",
-        )
-        r1 = tk.Frame(c1, bg="#0d1626")
-        r1.pack(fill="x", pady=(4, 2))
+        # 1) 연결 · API 키
+        section("연결 · API 키   (Gemini · Groq · OpenRouter · OpenAI)")
+        key_row = tk.Frame(wrap, bg=GLASS_HI)
+        key_row.pack(fill="x")
         self.key_var = tk.StringVar(value=self.cfg.get("gemini_api_key", ""))
-        self.key_entry = tk.Entry(
-            r1, textvariable=self.key_var, show="•", bg="#0a1426", fg=FG, insertbackground=SKY, relief="flat",
-            font=kfont(10, False), highlightthickness=1, highlightbackground="#24365a", highlightcolor=SKY,
-        )
-        self.key_entry.pack(side="left", fill="x", expand=True, ipady=5)
-        tk.Button(r1, text="보기", command=self._toggle_key_visible, bg=PANEL2, fg=FG, relief="flat", font=kfont(9, True), padx=8, pady=3, cursor="hand2", bd=0).pack(side="left", padx=(6, 0))
-        r2 = tk.Frame(c1, bg="#0d1626")
-        r2.pack(fill="x", pady=(6, 0))
-        tk.Label(r2, text="Gemini 모델", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
+        self.key_entry = tk.Entry(key_row, textvariable=self.key_var, show="•", bg=GLASS_INPUT, fg=TEXT,
+                                  insertbackground=SOFT_SKY, relief="flat", font=kfont(9, False),
+                                  highlightthickness=1, highlightbackground=GLASS_BORDER, highlightcolor=SOFT_SKY)
+        self.key_entry.pack(side="left", fill="x", expand=True, ipady=5, padx=(0, 6))
+        make_chip(key_row, "보기", self._toggle_key_visible, font=kfont(8, True), padx=9, pady=5).pack(side="left")
+        RoundedButton(key_row, "저장", command=self.save_key_from_settings, fill=SOFT_SKY, hover="#B4EBFF",
+                      fg="#061325", height=29, padx=13, font=kfont(8, True)).pack(side="left", padx=(6, 0))
+
+        eng_row = tk.Frame(wrap, bg=GLASS_HI)
+        eng_row.pack(fill="x", pady=(7, 0))
+        tk.Label(eng_row, text="연결 방식", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(side="left", padx=(0, 6))
+        self._engine_chips = {}
+        cur_ov = str(self.cfg.get("engine_override", "auto") or "auto")
+        for val, label in ENGINE_CHOICES:
+            chip = make_chip(eng_row, label, lambda v=val: self._set_engine_override(v),
+                             selected=(val.lower() == cur_ov.lower()), accent=SOFT_SKY,
+                             font=kfont(8, val.lower() == cur_ov.lower()), padx=9, pady=3)
+            chip.pack(side="left", padx=(0, 5))
+            self._engine_chips[val] = chip
+
+        self.key_status_lbl = tk.Label(wrap, text="", bg=GLASS_HI, fg=TEXT_DIM, font=kfont(8, False),
+                                       justify="left", anchor="w")
+        self.key_status_lbl.pack(fill="x", anchor="w", pady=(5, 0))
+
+        model_row = tk.Frame(wrap, bg=GLASS_HI)
+        model_row.pack(fill="x", pady=(6, 0))
+        tk.Label(model_row, text="Gemini 모델", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(side="left", padx=(0, 6))
         self.model_var = tk.StringVar(value=self.cfg.get("model", DEFAULT_MODEL))
-        combo = ttk.Combobox(r2, textvariable=self.model_var, values=MODEL_CHOICES, state="normal", font=kfont(9, False), width=22)
-        combo.pack(side="left", padx=(6, 10))
-        tk.Button(r2, text="💾 키·모델 저장", command=self.save_key_from_settings, bg=GREEN, fg="#052e16", relief="flat", font=kfont(9, True), padx=12, pady=4, cursor="hand2", bd=0).pack(side="left")
-        self.key_status_lbl = tk.Label(c1, text="", bg="#0d1626", fg=MUTED, font=kfont(8, False))
-        self.key_status_lbl.pack(anchor="w", pady=(6, 0))
-        self._refresh_key_status()
+        tk.Entry(model_row, textvariable=self.model_var, bg=GLASS_INPUT, fg=TEXT, insertbackground=SOFT_SKY,
+                 relief="flat", font=kfont(8, False), width=19).pack(side="left", ipady=4, padx=(0, 6))
+        for m in MODEL_CHOICES:
+            short = m.replace("gemini-", "").replace("-flash-lite", " lite").replace("-flash", " flash")
+            make_chip(model_row, short, lambda mm=m: self._set_model_preset(mm), font=kfont(7, False),
+                      padx=7, pady=4).pack(side="left", padx=(0, 4))
 
-        # 2) 모드
-        c2 = card("🧭 모드 선택")
+        # 2) 캐릭터 · 성향
+        section("캐릭터 · 성향")
+        char_row = tk.Frame(wrap, bg=GLASS_HI)
+        char_row.pack(fill="x")
+        self._char_chips = {}
+        for ch in self.characters:
+            sel = ch["id"] == self.character["id"]
+            chip = make_chip(char_row, f"{ch['name']} {ch['glyph']}", lambda cid=ch["id"]: self.select_character(cid),
+                             selected=sel, accent=ch.get("color", SOFT_SKY), font=kfont(8, sel), padx=9, pady=3)
+            chip.pack(side="left", padx=(0, 5))
+            self._char_chips[ch["id"]] = chip
+        char_note = tk.Frame(wrap, bg=GLASS_HI)
+        char_note.pack(fill="x", pady=(6, 0))
+        self.persona_lbl = tk.Label(char_note, text="", bg=GLASS_HI, fg=TEXT_DIM, font=kfont(8, False),
+                                    anchor="w", justify="left")
+        self.persona_lbl.pack(side="left", fill="x", expand=True)
+        self.mascot_toggle_chip = make_chip(char_note, "캐릭터 숨기기", self.toggle_mascot, font=kfont(8, True),
+                                            padx=9, pady=3)
+        self.mascot_toggle_chip.pack(side="right")
+
+        # 3) 모드 · 안전
+        section("모드 · 안전")
+        mode_row = tk.Frame(wrap, bg=GLASS_HI)
+        mode_row.pack(fill="x")
         self.mode_var = tk.StringVar(value=self.cfg.get("mode", "auto"))
-        for val, label in (
-            ("auto", "🤖 자동 (키가 있으면 AI, 없으면 기본)"),
-            ("ai", "✨ AI 모드 (Gemini · Groq · OpenRouter · OpenAI — 화면을 보고 최대 8단계)"),
-            ("macro", "⚡ 기본(오프라인) 모드 (키 없이 0원)"),
-        ):
-            tk.Radiobutton(
-                c2, text=label, value=val, variable=self.mode_var, command=self._on_mode_change, bg="#0d1626", fg=FG,
-                selectcolor=PANEL2, activebackground="#0d1626", activeforeground=SKY, font=kfont(9, False),
-                highlightthickness=0, bd=0, cursor="hand2", anchor="w",
-            ).pack(fill="x", anchor="w")
-        self.mode_var.trace_add("write", lambda *a: self._update_badge())
-        self._update_badge()
-
-        # 3) AI 커서 오버레이
-        c3 = card("🎯 AI 커서 오버레이", "AI가 클릭·드래그·이동할 때 화면 위로 빛나는 화살표 커서가 날아가고 클릭 리플이 퍼져요.")
-        r3 = tk.Frame(c3, bg="#0d1626")
-        r3.pack(fill="x", pady=(4, 2))
-        tk.Label(r3, text="색상", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
-        cur_color = self.cfg.get("cursor_color", CURSOR_GLOW)
-        labels = [f"{n} ({h})" for n, h in self.COLORS]
-        cur_color_label = next((lab for lab in labels if cur_color in lab), labels[0])
-        self.cursor_color_var = tk.StringVar(value=cur_color_label)
-        om1 = tk.OptionMenu(r3, self.cursor_color_var, *labels, command=lambda *_: self._on_cursor_setting())
-        om1.configure(bg=PANEL2, fg=FG, activebackground="#26385a", activeforeground=SKY, relief="flat", highlightthickness=0, bd=0, font=kfont(9, False))
-        om1.pack(side="left", padx=(6, 14))
-        tk.Label(r3, text="속도", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
-        cur_speed = float(self.cfg.get("cursor_speed", 1.0) or 1.0)
-        slabel_list = [f"{n} ({v}x)" for n, v in self.SPEEDS]
-        cur_speed_label = next((lab for lab in slabel_list if f"({cur_speed}x)" in lab), slabel_list[1])
-        self.cursor_speed_var = tk.StringVar(value=cur_speed_label)
-        om2 = tk.OptionMenu(r3, self.cursor_speed_var, *slabel_list, command=lambda *_: self._on_cursor_setting())
-        om2.configure(bg=PANEL2, fg=FG, activebackground="#26385a", activeforeground=SKY, relief="flat", highlightthickness=0, bd=0, font=kfont(9, False))
-        om2.pack(side="left", padx=(6, 0))
-
-        # 4) 안전 · 동작
-        c4 = card("🛡 안전 · 동작")
+        self._mode_chips = {}
+        for val, label in (("auto", "자동"), ("ai", "AI 모드"), ("macro", "오프라인")):
+            chip = make_chip(mode_row, label, lambda v=val: self._set_mode(v),
+                             selected=(self.mode_var.get() == val), accent=SOFT_SKY,
+                             font=kfont(8, self.mode_var.get() == val), padx=10, pady=3)
+            chip.pack(side="left", padx=(0, 5))
+            self._mode_chips[val] = chip
         self.confirm_var = tk.BooleanVar(value=bool(self.cfg.get("confirm_mode", False)))
-        tk.Checkbutton(
-            c4, text="확인 모드 — 모든 동작 전 3초 카운트다운", variable=self.confirm_var, command=self._on_confirm_toggle,
-            bg="#0d1626", fg=FG, selectcolor=PANEL2, activebackground="#0d1626", activeforeground=FG,
-            font=kfont(9, False), highlightthickness=0, bd=0, cursor="hand2", anchor="w",
-        ).pack(fill="x", anchor="w")
         self.auto_min_var = tk.BooleanVar(value=bool(self.cfg.get("auto_minimize", False)))
-        tk.Checkbutton(
-            c4, text="실행 중 창 자동 최소화 (미니바로 조종)", variable=self.auto_min_var, command=self._on_confirm_toggle,
-            bg="#0d1626", fg=FG, selectcolor=PANEL2, activebackground="#0d1626", activeforeground=FG,
-            font=kfont(9, False), highlightthickness=0, bd=0, cursor="hand2", anchor="w",
-        ).pack(fill="x", anchor="w")
-        r4 = tk.Frame(c4, bg="#0d1626")
-        r4.pack(fill="x", pady=(4, 0))
-        tk.Label(r4, text="플로팅 미니바 위치", bg="#0d1626", fg=MUTED, font=kfont(9, False)).pack(side="left")
-        self.mini_pos_var = tk.StringVar(value="상단" if self.cfg.get("mini_pos") == "top" else "하단")
-        om3 = tk.OptionMenu(r4, self.mini_pos_var, "하단", "상단", command=lambda *_: self._on_confirm_toggle())
-        om3.configure(bg=PANEL2, fg=FG, activebackground="#26385a", activeforeground=SKY, relief="flat", highlightthickness=0, bd=0, font=kfont(9, False))
-        om3.pack(side="left", padx=(6, 12))
-        tk.Button(r4, text="🗂 미니바 보이기/숨기기", command=self.toggle_mini, bg=PANEL2, fg=SKY, relief="flat", font=kfont(9, True), padx=10, pady=3, cursor="hand2", bd=0).pack(side="left")
+        self.confirm_chip = make_chip(mode_row, "확인 모드", self._toggle_confirm, selected=self.confirm_var.get(),
+                                      accent=SOFT_AMBER, font=kfont(8, self.confirm_var.get()), padx=9, pady=3)
+        self.confirm_chip.pack(side="left", padx=(12, 5))
+        self.auto_min_chip = make_chip(mode_row, "실행 중 창 접기", self._toggle_auto_min,
+                                       selected=self.auto_min_var.get(), accent=SOFT_AMBER,
+                                       font=kfont(8, self.auto_min_var.get()), padx=9, pady=3)
+        self.auto_min_chip.pack(side="left")
+        tk.Label(wrap, text="확인 모드 = 모든 동작 전 3초 카운트다운 · Esc 3번 연타 = 비상정지",
+                 bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(7, False)).pack(anchor="w", pady=(5, 0))
 
-        # 5) 사용법
-        card(
-            "📖 사용법",
-            "① '💬 채팅 & 조종'에서 말하거나 입력 → ▶ 실행 (또는 Enter)\n"
-            "② 복합 명령 예) \"유튜브 켜서 영상 틀어줘\", \"볼륨 올려, 스크린샷 찍어줘\" — 순서대로 이어서 실행\n"
-            "③ AI 모드: 1단계 실행 → 새 화면 캡처 → 다음 단계 판단 → done일 때까지 최대 8단계\n"
-            "④ 성공한 명령은 '📜 기억 & 기록'에 저장되고 별칭·AI 힌트로 재활용\n"
-            "⑤ Esc 3번 연타 · 모서리로 마우스 · ■ 중지 = 어디서든 즉시 정지",
-        )
-        return page
+        # 4) AI 커서
+        section("AI 커서")
+        cur_row = tk.Frame(wrap, bg=GLASS_HI)
+        cur_row.pack(fill="x")
+        self._color_chips = {}
+        cur_color = str(self.cfg.get("cursor_color", CURSOR_GLOW) or CURSOR_GLOW).lower()
+        for name, hx in self.COLORS:
+            on = cur_color == hx.lower()
+            lbl = tk.Label(cur_row, text="●", bg=GLASS_HI, fg=hx if on else mix_color(hx, GLASS, 0.5),
+                           font=kfont(11, True), padx=3, pady=1, cursor="hand2")
+            lbl.pack(side="left", padx=(0, 2))
+            lbl.bind("<Button-1>", lambda e, h=hx: self._set_cursor_color(h))
+            self._color_chips[hx] = lbl
+        tk.Label(cur_row, text="  속도", bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(8, True)).pack(side="left", padx=(8, 5))
+        self._speed_chips = {}
+        cur_speed = float(self.cfg.get("cursor_speed", 1.0) or 1.0)
+        for name, val in self.SPEEDS:
+            on = abs(cur_speed - val) < 0.01
+            chip = make_chip(cur_row, name, lambda v=val: self._set_cursor_speed(v), selected=on,
+                             accent=SOFT_SKY, font=kfont(8, on), padx=8, pady=2)
+            chip.pack(side="left", padx=(0, 4))
+            self._speed_chips[val] = chip
 
-    # -- 플로팅 미니바 (상단/하단 전환) ---------------------------------------
-    def _build_mini_bar(self):
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.configure(bg=SKY)
+        tk.Label(wrap, text="키는 이 컴퓨터의 ~/.wingtap/config.json 에만 저장돼요. (외부로 보내지 않아요)",
+                 bg=GLASS_HI, fg=TEXT_FAINT, font=kfont(7, False)).pack(anchor="w", pady=(7, 0))
+
+    # -- 레이아웃 · 글래스 배경 ---------------------------------------------
+    def _default_mascot_pos(self):
+        sw = self.root.winfo_screenwidth()
+        x = self._left_x + self.W + 10
+        if x + MascotWindow.WIN_W > sw - 8:
+            x = max(8, self._left_x + self.W - MascotWindow.WIN_W - 18)
+        y = max(12, self._bottom_y - MascotWindow.WIN_H - 4)
+        return [int(x), int(y)]
+
+    def _relayout(self):
         try:
-            win.attributes("-topmost", True)
+            for w in (self.chips_row, self.log_frame, self.memory_panel, self.settings_panel):
+                w.pack_forget()
+            if not self._collapsed:
+                self.chips_row.pack(fill="x", pady=(8, 0))
+                self.log_frame.pack(fill="x", pady=(10, 0))
+            if self._show_memory:
+                self.memory_panel.pack(fill="x", pady=(10, 0))
+            if self._show_settings:
+                self.settings_panel.pack(fill="x", pady=(10, 0))
+            self.root.update_idletasks()
+            reqh = max(56, int(self.content.winfo_reqheight()))
+            self.content.place_configure(x=20, y=12, width=self.W - 40, height=reqh)
+            h = reqh + 24
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            x = max(0, min(sw - self.W, int(self._left_x)))
+            y = max(0, min(sh - h, int(self._bottom_y) - h))
+            self._win_h = h
+            self.root.geometry(f"{self.W}x{h}+{x}+{y}")
+            self._draw_glass(h)
         except Exception:
             pass
-        wrap = tk.Frame(win, bg=PANEL, padx=8, pady=6)
-        wrap.pack(fill="both", expand=True, padx=2, pady=2)
-        self.mini_win = win
-        self.mini_frame = wrap
 
-        drag = tk.Label(wrap, text="🪽", bg=PANEL, fg=SKY, font=kfont(11, True), cursor="fleur", padx=4)
-        drag.pack(side="left")
-        drag.bind("<Button-1>", self._mini_drag_start)
-        drag.bind("<B1-Motion>", self._mini_drag_move)
-
-        self.mini_status_var = tk.StringVar(value="준비 완료")
-        tk.Label(wrap, textvariable=self.mini_status_var, bg=PANEL, fg=MUTED, font=kfont(9, False), width=24, anchor="w").pack(side="left", padx=(4, 6))
-
-        self.mini_btn_mic = tk.Button(wrap, text="🎤", command=self.on_mic, bg=PANEL2, fg=FG, relief="flat", font=kfont(10, True), padx=8, pady=3, cursor="hand2", bd=0)
-        self.mini_btn_mic.pack(side="left")
-
-        self.mini_entry_var = tk.StringVar()
-        self.mini_entry = tk.Entry(
-            wrap, textvariable=self.mini_entry_var, bg="#0a1426", fg=FG, insertbackground=SKY, relief="flat",
-            font=kfont(11, False), highlightthickness=1, highlightbackground="#24365a", highlightcolor=SKY, width=32,
-        )
-        self.mini_entry.pack(side="left", fill="x", expand=True, padx=6, ipady=4)
-        self.mini_entry.bind("<Return>", lambda e: self.on_run(self.mini_entry_var.get()))
-
-        tk.Button(wrap, text="▶", command=lambda: self.on_run(self.mini_entry_var.get()), bg=GREEN, fg="#052e16", relief="flat", font=kfont(11, True), padx=10, pady=3, cursor="hand2", bd=0).pack(side="left")
-        tk.Button(wrap, text="■", command=self.request_stop, bg=DANGER, fg="#ffffff", relief="flat", font=kfont(11, True), padx=10, pady=3, cursor="hand2", bd=0).pack(side="left", padx=(4, 0))
-        tk.Button(wrap, text="⤢", command=self._expand_from_mini, bg=PANEL2, fg=SKY, relief="flat", font=kfont(11, True), padx=8, pady=3, cursor="hand2", bd=0).pack(side="left", padx=(4, 0))
-
-        win.withdraw()
-        self._mini_visible = False
-
-    def _position_mini(self):
+    def _draw_glass(self, h=None):
         try:
-            self.mini_win.update_idletasks()
-            mw = max(640, self.mini_win.winfo_reqwidth())
-            mh = max(44, self.mini_win.winfo_reqheight())
-            sw = self.mini_win.winfo_screenwidth()
-            sh = self.mini_win.winfo_screenheight()
-            x = max(0, (sw - mw) // 2)
-            y = 14 if str(self.cfg.get("mini_pos", "bottom")) == "top" else max(0, sh - mh - 70)
-            self.mini_win.geometry(f"{mw}x{mh}+{x}+{y}")
+            c = self.bg_canvas
+            W = self.W
+            H = int(h or self._win_h or 240)
+            c.delete("all")
+            # 은은한 하늘빛 림 + 다크 글래스 본체 (둥근 모서리)
+            c.create_polygon(rr_points(3, 3, W - 3, H - 3, 23), smooth=True, splinesteps=24,
+                             fill="#16273F", outline="#16273F")
+            c.create_polygon(rr_points(5, 5, W - 5, H - 5, 21), smooth=True, splinesteps=24,
+                             fill=GLASS, outline="#233754")
+            c.create_line(30, 9, W - 30, 9, fill="#2B456B")
+            c.create_line(30, H - 7, W - 30, H - 7, fill="#172840")
+            # 왼쪽 위 작은 포인트 (Skydive 오브와 같은 하늘빛)
+            c.create_line(30, H - 7, 78, H - 7, fill="#3B6C99")
         except Exception:
             pass
+
+    # -- 상단 orb (상태 점) --------------------------------------------------
+    def _set_orb(self, state):
+        self._orb_state = state if state in self.ORB_COLORS else "idle"
+        self._draw_orb()
+
+    def _orb_tick(self):
+        try:
+            if not self._window_alive or not self._orb_job:
+                return
+            self._orb_phase = (self._orb_phase + 0.075) % 1000.0
+            self._draw_orb()
+            self.root.after(60, self._orb_tick)
+        except Exception:
+            pass
+
+    def _draw_orb(self):
+        try:
+            c = self.orb
+            c.delete("all")
+            col = self.ORB_COLORS.get(self._orb_state, SOFT_SKY)
+            t = self._orb_phase
+            if self._orb_state == "working":
+                r = 4.6 + 1.0 * abs(math.sin(t * 1.6))
+            elif self._orb_state == "listening":
+                r = 4.8 + 1.4 * abs(math.sin(t * 2.2))
+            elif self._orb_state in ("error", "done"):
+                r = 4.8
+            else:
+                r = 4.4 + 0.7 * math.sin(t * 0.9)
+            cx = cy = 13.0
+            c.create_oval(cx - 10.5, cy - 10.5, cx + 10.5, cy + 10.5, fill=mix_color(col, GLASS, 0.80), outline="")
+            c.create_oval(cx - 7.5, cy - 7.5, cx + 7.5, cy + 7.5, fill=mix_color(col, GLASS, 0.55), outline="")
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=col, outline="")
+            if self._orb_state == "working":
+                for i in range(3):
+                    ang = t * 2.0 + i * (math.tau / 3)
+                    dx, dy = cx + 9.0 * math.cos(ang), cy + 9.0 * math.sin(ang)
+                    c.create_oval(dx - 1.1, dy - 1.1, dx + 1.1, dy + 1.1, fill=col, outline="")
+        except Exception:
+            pass
+
+    # -- 캐릭터 성향 헬퍼 ---------------------------------------------------
+    def _line(self, kind: str, **fmt) -> str:
+        try:
+            return persona_line(self.character, kind, rng=random, **fmt)
+        except Exception:
+            return ""
+
+    def _mascot_set(self, state: str, line: str = ""):
+        try:
+            if self.mascot is not None:
+                if line:
+                    self.mascot.say(line, mood=state)
+                else:
+                    self.mascot.set_state(state)
+        except Exception:
+            pass
+
+    def _mascot_say(self, text: str, mood: str = "idle"):
+        try:
+            if self.mascot is not None:
+                self.mascot.say(text, mood=mood)
+        except Exception:
+            pass
+
+    def _say(self, kind: str, log: bool = False, speak: bool = True, **fmt) -> str:
+        line = self._line(kind, **fmt)
+        if speak:
+            self._mascot_say(line, mood=kind)
+        if log and line:
+            self.chat_log(f"{self.character['name']} · {line}", "char")
+        return line
+
+    def _greet(self):
+        line = self._line("greeting")
+        self.chat_log(f"{self.character['name']} · {line}", "char")
+        self._mascot_say(line, mood="greeting")
+        self.set_status(line)
+
+    def _focus_entry(self):
+        try:
+            self.root.focus_force()
+            self.entry.focus_set()
+        except Exception:
+            pass
+
+    # -- 창 드래그 이동 -----------------------------------------------------
+    def _drag_start(self, e):
+        self._drag["x"] = e.x_root - self.root.winfo_x()
+        self._drag["y"] = e.y_root - self.root.winfo_y()
+
+    def _drag_move(self, e):
+        try:
+            self.root.geometry(f"+{e.x_root - self._drag['x']}+{e.y_root - self._drag['y']}")
+        except Exception:
+            pass
+
+    def _drag_end(self, _e=None):
+        try:
+            self._left_x = int(self.root.winfo_x())
+            self._bottom_y = int(self.root.winfo_y()) + max(1, int(self.root.winfo_height()))
+            self.cfg["window_pos"] = [self._left_x, self._bottom_y]
+            save_config(self.cfg)
+        except Exception:
+            pass
+
+    # -- 패널 토글 ----------------------------------------------------------
+    def _restyle_panel_buttons(self):
+        try:
+            self.btn_settings.configure(fg=SOFT_SKY if self._show_settings else TEXT_DIM)
+            self.btn_memory.configure(fg=SOFT_SKY if self._show_memory else TEXT_DIM)
+        except Exception:
+            pass
+
+    def toggle_settings(self, force=None):
+        new = (not self._show_settings) if force is None else bool(force)
+        self._show_settings = new
+        if new:
+            self._show_memory = False
+            self._collapsed = False
+            self._refresh_key_status()
+        self._restyle_panel_buttons()
+        self._relayout()
+
+    def toggle_memory(self, force=None):
+        new = (not self._show_memory) if force is None else bool(force)
+        self._show_memory = new
+        if new:
+            self._show_settings = False
+            self._collapsed = False
+            self.refresh_memory_view()
+        self._restyle_panel_buttons()
+        self._relayout()
+
+    def show_page(self, key: str):
+        """옛 3탭 호출 호환: chat→패널 닫기, settings→설정, memory→기억."""
+        if key == "settings":
+            self.toggle_settings(True)
+        elif key == "memory":
+            self.toggle_memory(True)
+        else:
+            self._show_settings = False
+            self._show_memory = False
+            self._restyle_panel_buttons()
+            self._relayout()
 
     def toggle_mini(self):
+        """컴팩트 모드: 입력창만 남긴 슬림 바로 접기/펴기."""
+        self._collapsed = not self._collapsed
+        if not self._collapsed:
+            pass
+        else:
+            self._show_settings = False
+            self._show_memory = False
+            self._restyle_panel_buttons()
         try:
-            if self._mini_visible:
-                self.mini_win.withdraw()
-                self._mini_visible = False
-                self.btn_mini_toggle.configure(text="🗂 미니바 보이기")
-            else:
-                self._position_mini()
-                self.mini_win.deiconify()
-                self.mini_win.lift()
-                try:
-                    self.mini_win.attributes("-topmost", True)
-                except Exception:
-                    pass
-                self._mini_visible = True
-                self.btn_mini_toggle.configure(text="🗂 미니바 숨기기")
+            self._min_btn.configure(text="□" if self._collapsed else "–")
         except Exception:
             pass
+        self._relayout()
 
-    def _minimize_to_mini(self):
-        if not self._mini_visible:
-            self.toggle_mini()
-        try:
-            self.root.iconify()
-        except Exception:
-            pass
-
-    def _expand_from_mini(self):
-        try:
-            if self._mini_visible:
-                self.mini_win.withdraw()
-                self._mini_visible = False
-                self.btn_mini_toggle.configure(text="🗂 미니바 보이기")
-            self.root.deiconify()
-            self.root.lift()
-            self.root.focus_force()
-        except Exception:
-            pass
-
-    def _mini_drag_start(self, e):
-        self._mini_drag["x"] = e.x_root - self.mini_win.winfo_x()
-        self._mini_drag["y"] = e.y_root - self.mini_win.winfo_y()
-
-    def _mini_drag_move(self, e):
-        try:
-            self.mini_win.geometry(f"+{e.x_root - self._mini_drag['x']}+{e.y_root - self._mini_drag['y']}")
-        except Exception:
-            pass
-
-    # -- 페이지 전환 / 채팅 로그 / 기록 --------------------------------------
-    def show_page(self, key: str):
-        if key not in self.pages:
+    def _set_collapsed(self, flag: bool):
+        flag = bool(flag)
+        if self._collapsed == flag:
             return
-        self.current_page = key
-        for k, frame in self.pages.items():
-            try:
-                frame.pack_forget()
-            except Exception:
-                pass
-        self.pages[key].pack(fill="both", expand=True)
-        for k, b in self.tab_btns.items():
-            try:
-                b.configure(bg=PANEL2 if k == key else "#0d1626", fg=SKY if k == key else FG)
-            except Exception:
-                pass
-        if key == "memory":
-            self.refresh_memory_view()
+        self._collapsed = flag
+        if flag:
+            self._show_settings = False
+            self._show_memory = False
+            self._restyle_panel_buttons()
+        try:
+            self._min_btn.configure(text="□" if self._collapsed else "–")
+        except Exception:
+            pass
+        self._relayout()
 
-    def chat_log(self, text: str, tag: str = "sys"):
+    # -- 명령 기록 (아래로 흐려지며 쌓임) ----------------------------------
+    _LOG_STYLES = {
+        "user": (TEXT, True), "char": (SOFT_SKY, False), "bot": (SOFT_SKY, False),
+        "step": (TEXT_FAINT, False), "sys": (TEXT_FAINT, False),
+        "ok": (SOFT_GREEN, True), "err": (SOFT_ROSE, True), "error": (SOFT_ROSE, True),
+    }
+
+    def chat_log(self, text: str, tag: str = "step"):
+        line = str(text).rstrip()
+        if not line:
+            return
+        self._log_lines.append((line, tag if tag in self._LOG_STYLES else "step"))
+        self._log_lines = self._log_lines[-60:]
         try:
             self.chat_text.configure(state="normal")
-            self.chat_text.insert("end", str(text).rstrip() + "\n", tag)
-            self.chat_text.see("end")
+            self.chat_text.delete("1.0", "end")
+            shown = self._log_lines[-12:]
+            n = len(shown)
+            for i, (txt, tg) in enumerate(shown):
+                age = n - 1 - i
+                base, bold = self._LOG_STYLES.get(tg, self._LOG_STYLES["step"])
+                if age >= 7:
+                    col = mix_color(base, GLASS, 0.72)
+                elif age >= 3:
+                    col = mix_color(base, GLASS, 0.48)
+                else:
+                    col = base
+                tname = f"age{age}_{tg}"
+                self.chat_text.tag_configure(tname, foreground=col, font=kfont(9 if age < 5 else 8, bold))
+                self.chat_text.insert("end", txt + "\n", tname)
             self.chat_text.configure(state="disabled")
+            self.chat_text.see("end")
         except Exception:
             pass
 
     def quick_chip(self, text: str):
         if self.busy:
-            self.set_status("아직 작업 중이에요! ■ 중지 후 다시 시도해 주세요.")
+            self.set_status("아직 작업 중이에요 · 중지 후 다시 시도해 주세요")
             return
         self._ph_active = False
         try:
-            self.entry.configure(fg=FG)
+            self.entry.configure(fg=TEXT)
         except Exception:
             pass
         self.entry_var.set(text)
@@ -1904,44 +2932,42 @@ class WingTapApp:
         if not goal:
             return
         self.history = [goal] + [h for h in self.history if h != goal]
-        self.history = self.history[:12]
-        try:
-            self.hist_list.delete(0, "end")
-            for h in self.history:
-                self.hist_list.insert("end", h)
-        except Exception:
-            pass
+        self.history = self.history[:20]
+        self._history_idx = -1
 
-    def _on_history_pick(self, _e=None):
+    def _recall_history(self, delta: int):
+        if not self.history:
+            return "break"
+        self._history_idx = max(-1, min(len(self.history) - 1, self._history_idx + (1 if delta < 0 else -1)))
+        self._ph_active = False
         try:
-            sel = self.hist_list.curselection()
-            if not sel:
-                return
-            goal = self.hist_list.get(sel[0])
-            self._ph_active = False
-            self.entry.configure(fg=FG)
-            self.entry_var.set(goal)
+            self.entry.configure(fg=TEXT)
+            self.entry.delete(0, "end")
+            if self._history_idx >= 0:
+                self.entry.insert(0, self.history[self._history_idx])
+            self.entry.icursor("end")
         except Exception:
             pass
+        return "break"
 
     # -- 기억 화면 ----------------------------------------------------------
     def _render_memory(self) -> str:
         mem = self.mem
         rows = [r for r in (mem.get("successes", []) or []) if isinstance(r, dict)]
         rows.sort(key=lambda r: str(r.get("last", "")), reverse=True)
-        lines = ["📜 성공해서 기억한 명령", ""]
+        lines = ["성공해서 기억한 명령", ""]
         if not rows:
             lines.append("  아직 없어요. 명령이 성공하면 여기에 차곡차곡 쌓여요.")
         for r in rows[:30]:
             last = str(r.get("last", "")).replace("T", " ")[:16]
             lines.append(f"  · {r.get('command', '')}   ({r.get('count', 1)}번 · {r.get('mode', 'macro')} · {last})")
-        lines += ["", "🏷 사용자 별칭"]
+        lines += ["", "사용자 별칭"]
         aliases = mem.get("aliases", {}) or {}
         if not aliases:
             lines.append("  아직 없어요. 아래에서 '유튜브 → https://www.youtube.com' 처럼 추가해 보세요.")
         for k, v in aliases.items():
             lines.append(f"  · {k} → {v}")
-        lines += ["", "💡 별칭은 오프라인·AI 모드 모두에서 인식되고, 최근 성공 명령은 AI 프롬프트 힌트로 쓰여요."]
+        lines += ["", "별칭은 오프라인·AI 모드 모두에서 인식되고, 최근 성공 명령은 AI 프롬프트 힌트로 쓰여요."]
         return "\n".join(lines)
 
     def refresh_memory_view(self):
@@ -1970,14 +2996,14 @@ class WingTapApp:
         self.alias_name_var.set("")
         self.alias_value_var.set("")
         self.refresh_memory_view()
-        self.set_status(f"🏷 별칭 저장: {name} → {value}")
+        self.set_status(f"별칭 저장: {name} → {value}")
 
     def clear_memory(self):
         self.mem = load_memory()
         self.mem["successes"] = []
         save_memory(self.mem)
         self.refresh_memory_view()
-        self.set_status("🧹 기억한 명령을 비웠어요 (별칭은 유지)")
+        self.set_status("기억한 명령을 비웠어요 (별칭은 유지)")
 
     def _record_success(self, goal: str, mode: str):
         try:
@@ -1999,138 +3025,252 @@ class WingTapApp:
     def _refresh_key_status(self):
         try:
             key = self.cfg.get("gemini_api_key", "").strip()
+            ov = str(self.cfg.get("engine_override", "auto") or "auto")
+            manual = ov.lower() not in ("", "auto")
             if key:
-                engine = api_engine(key)
+                engine = engine_for_key(key, ov)
                 extra = {
                     "Groq": " · 비전 qwen/qwen3.8-27b · 텍스트 gpt-oss-120b",
-                    "OpenRouter": " · 비전/텍스트 google/gemini-2.5-flash → 무료 qwen3-vl-8b:free 폴백",
+                    "OpenRouter": " · gemini-2.5-flash → 무료 qwen3-vl-8b:free 폴백",
                     "OpenAI": f" · {OPENAI_TEXT_MODEL}",
                     "Gemini": f" · {self.cfg.get('model', DEFAULT_MODEL)}",
                 }.get(engine, "")
-                self.key_status_lbl.configure(text=f"✅ 키 저장됨 ({key[:6]}…{key[-4:]}) · 엔진: {engine}{extra} · AI 모드 사용 가능", fg=GREEN)
+                tag = " · 직접 선택" if manual else " · 자동 감지"
+                self.key_status_lbl.configure(
+                    text=f"키 저장됨 ({key[:6]}…{key[-4:]}) · 연결 {engine}{tag}{extra}",
+                    fg=SOFT_GREEN,
+                )
             else:
-                self.key_status_lbl.configure(text="저장된 키 없음 · 지금은 0원 기본(오프라인) 모드로 동작해요", fg=AMBER)
+                self.key_status_lbl.configure(text="저장된 키 없음 · 지금은 0원 오프라인 모드로 동작해요", fg=SOFT_AMBER)
         except Exception:
             pass
+
+    def _set_engine_override(self, val: str):
+        val = str(val or "auto")
+        if val not in [v for v, _ in ENGINE_CHOICES]:
+            val = "auto"
+        self.cfg["engine_override"] = val
+        save_config(self.cfg)
+        for k, chip in getattr(self, "_engine_chips", {}).items():
+            style_chip(chip, k == val, accent=SOFT_SKY)
+        self._update_badge()
+        self._refresh_key_status()
+        self.set_status(f"연결 방식: {'자동 감지' if val == 'auto' else val}")
+
+    def _set_model_preset(self, model: str):
+        try:
+            self.model_var.set(model)
+        except Exception:
+            pass
+        self.save_key_from_settings()
 
     def save_key_from_settings(self):
         try:
             key = self.key_var.get().strip()
+            model = self.model_var.get().strip() or DEFAULT_MODEL
+            if is_retired_model(model):
+                model = DEFAULT_MODEL
+                try:
+                    self.model_var.set(model)
+                except Exception:
+                    pass
             self.cfg["gemini_api_key"] = key
-            self.cfg["model"] = self.model_var.get().strip() or DEFAULT_MODEL
+            self.cfg["model"] = model
             save_config(self.cfg)
             self._update_badge()
             self._refresh_key_status()
+            ov = str(self.cfg.get("engine_override", "auto") or "auto")
+            engine = engine_for_key(key, ov) if key else ""
             if not key:
-                self.set_status("키를 지웠어요. 0원 기본 모드로 동작해요.")
-            elif is_groq_key(key):
-                self.set_status("🔑 Groq API 키를 저장했어요! 이제 Groq AI 모드로 쓸 수 있어요.")
-            elif is_openrouter_key(key):
-                self.set_status("🔑 OpenRouter API 키를 저장했어요! 이제 OpenRouter AI 모드로 쓸 수 있어요.")
-            elif is_openai_key(key):
-                self.set_status("🔑 OpenAI API 키를 저장했어요! 이제 OpenAI AI 모드로 쓸 수 있어요.")
-            elif key.startswith("AIza") or key.startswith("AQ."):
-                self.set_status("🔑 Gemini API 키를 저장했어요! 이제 Gemini AI 모드로 쓸 수 있어요.")
+                self.set_status("키를 지웠어요 · 0원 오프라인 모드로 동작해요")
+                self.chat_log("키를 지웠어요 · 이제 오프라인 모드로 동작해요", "step")
+            elif ov.lower() == "auto" and engine_for_key(key, "auto") == "Gemini" and not (
+                key.startswith("AIza") or key.startswith("AQ.")
+            ):
+                self.set_status("키 종류를 자동으로 몰라요 · 연결 방식을 직접 골라 주세요")
+                self.chat_log("키 종류를 자동으로 몰라요 · 설정에서 연결 방식을 직접 골라 주세요", "err")
             else:
-                self.set_status("저장했어요. 다만 키는 Gemini(AIza…/AQ.…), Groq(gsk_…), OpenRouter(sk-or-…), OpenAI(sk-…) 로 시작해요 — 확인해 보세요.")
+                self.set_status(f"키 저장 완료 · {engine} 연결")
+                self.chat_log(f"키 저장 완료 · {engine} 연결 · {self._line('ack')}", "char")
         except Exception:
             pass
 
-    def _on_cursor_setting(self):
+    # -- 모드 · 안전 · 커서 설정 -------------------------------------------
+    def _set_mode(self, val: str):
+        if val not in ("auto", "ai", "macro"):
+            return
         try:
-            col = CURSOR_GLOW
-            for n, hx in self.COLORS:
-                if hx in self.cursor_color_var.get() or self.cursor_color_var.get().startswith(n):
-                    col = hx
-                    break
-            spd = 1.0
-            for n, v in self.SPEEDS:
-                if self.cursor_speed_var.get().startswith(n):
-                    spd = v
-                    break
-            self.cfg["cursor_color"] = col
-            self.cfg["cursor_speed"] = spd
-            save_config(self.cfg)
-            self.overlay.set_cursor_style(col, spd)
-            self.set_status(f"🎯 AI 커서 설정: {col} · {spd}x")
+            self.mode_var.set(val)
         except Exception:
             pass
+        self._on_mode_change()
+
+    def _on_mode_change(self):
+        try:
+            self.cfg["mode"] = self.mode_var.get()
+            save_config(self.cfg)
+        except Exception:
+            pass
+        for k, chip in getattr(self, "_mode_chips", {}).items():
+            style_chip(chip, k == self.cfg.get("mode"), accent=SOFT_SKY)
+        self._update_badge()
+
+    def _toggle_confirm(self):
+        self.confirm_var.set(not bool(self.confirm_var.get()))
+        self._on_confirm_toggle()
+
+    def _toggle_auto_min(self):
+        self.auto_min_var.set(not bool(self.auto_min_var.get()))
+        self._on_confirm_toggle()
 
     def _on_confirm_toggle(self):
         try:
             self.cfg["confirm_mode"] = bool(self.confirm_var.get())
             self.cfg["auto_minimize"] = bool(self.auto_min_var.get())
-            self.cfg["mini_pos"] = "top" if self.mini_pos_var.get() == "상단" else "bottom"
             save_config(self.cfg)
-            if getattr(self, "_mini_visible", False):
-                self._position_mini()
+            style_chip(self.confirm_chip, self.confirm_var.get(), accent=SOFT_AMBER)
+            style_chip(self.auto_min_chip, self.auto_min_var.get(), accent=SOFT_AMBER)
         except Exception:
             pass
 
+    def _set_cursor_color(self, hx: str):
+        self.cfg["cursor_color"] = hx
+        save_config(self.cfg)
+        self.overlay.set_cursor_style(hx, self.cfg.get("cursor_speed", 1.0))
+        for k, lbl in getattr(self, "_color_chips", {}).items():
+            try:
+                lbl.configure(fg=k if k.lower() == hx.lower() else mix_color(k, GLASS, 0.5))
+            except Exception:
+                pass
+        self.set_status("AI 커서 색상을 바꿨어요")
+
+    def _set_cursor_speed(self, val: float):
+        self.cfg["cursor_speed"] = float(val)
+        save_config(self.cfg)
+        self.overlay.set_cursor_style(self.cfg.get("cursor_color"), float(val))
+        for k, chip in getattr(self, "_speed_chips", {}).items():
+            style_chip(chip, abs(float(k) - float(val)) < 0.01, accent=SOFT_SKY)
+        self.set_status(f"AI 커서 속도: {val}x")
+
+    def _on_cursor_setting(self, color=None, speed=None):
+        """옛 시그니처 호환 — 인자가 있으면 그대로 적용한다."""
+        if color is not None:
+            self._set_cursor_color(color)
+        if speed is not None:
+            self._set_cursor_speed(speed)
+
+    # -- 캐릭터 선택 · 마스코트 --------------------------------------------
+    def _restyle_char_chips(self):
+        for cid, chip in getattr(self, "_char_chips", {}).items():
+            ch = next((c for c in self.characters if c["id"] == cid), None)
+            style_chip(chip, cid == self.character["id"], accent=(ch or {}).get("color", SOFT_SKY))
+        try:
+            self.persona_lbl.configure(text=f"{self.character['name']} · {self.character['persona'].get('tone', '')}")
+        except Exception:
+            pass
+        self._restyle_mascot_chip()
+
+    def _restyle_mascot_chip(self):
+        try:
+            vis = bool(self.cfg.get("mascot_visible", True))
+            self.mascot_toggle_chip.configure(text="캐릭터 숨기기" if vis else "캐릭터 보이기")
+        except Exception:
+            pass
+
+    def select_character(self, cid: str):
+        """설정에서 캐릭터를 바꾸면 얼굴·색·말투·반응이 즉시 그 캐릭터 것으로 바뀐다."""
+        char = get_character(cid, self.characters)
+        self.character = char
+        apply_character_to_config(self.cfg, char["id"], self.characters)
+        save_config(self.cfg)
+        self._restyle_char_chips()
+        self._update_badge()
+        if self.mascot is not None:
+            self.mascot.set_character(char, greet=False)
+        line = self._line("greeting")
+        self._mascot_say(line, mood="greeting")
+        self.chat_log(f"{char['name']} · {line}", "char")
+        self.set_status(f"캐릭터: {char['name']} ({char['glyph']}) · {char['persona'].get('style', '')}")
+
+    def toggle_mascot(self, force=None):
+        cur = bool(self.cfg.get("mascot_visible", True))
+        new = (not cur) if force is None else bool(force)
+        self.cfg["mascot_visible"] = new
+        save_config(self.cfg)
+        try:
+            if self.mascot is not None:
+                if new:
+                    self.mascot.show()
+                else:
+                    self.mascot.hide()
+        except Exception:
+            pass
+        self._restyle_mascot_chip()
+        if new:
+            self._mascot_say(self._line("greeting"), mood="greeting")
+        self.set_status("캐릭터를 보여 줘요" if new else "캐릭터를 숨겼어요 (설정에서 다시 켤 수 있어요)")
+
+    def on_mascot_visibility(self, visible: bool):
+        self.cfg["mascot_visible"] = bool(visible)
+        save_config(self.cfg)
+        self._restyle_mascot_chip()
+
+    def on_mascot_moved(self, x, y):
+        self.cfg["mascot_pos"] = [int(x), int(y)]
+        save_config(self.cfg)
+
+    # -- 입력창 placeholder / history --------------------------------------
     def _placeholder_on(self):
-        if not self.entry_var.get():
-            self.entry.configure(fg=MUTED)
+        if not self.entry_var.get() and not self.busy:
+            self.entry.configure(fg=TEXT_FAINT)
             if not getattr(self, "_ph_active", False):
                 self._ph_active = True
                 self.entry_var.set("무엇을 해 줄까요? 예) 유튜브 켜서 영상 틀어줘")
-        self.entry.bind("<FocusIn>", self._ph_clear)
-        self.entry.bind("<FocusOut>", lambda e: self._placeholder_on())
 
     def _ph_clear(self, _e=None):
         if getattr(self, "_ph_active", False):
             self._ph_active = False
             self.entry.delete(0, "end")
-            self.entry.configure(fg=FG)
+            self.entry.configure(fg=TEXT)
 
     def _get_goal(self) -> str:
         if getattr(self, "_ph_active", False):
             return ""
         return self.entry_var.get().strip()
 
-    def _drag_start(self, e):
-        self._drag["x"] = e.x_root - self.root.winfo_x()
-        self._drag["y"] = e.y_root - self.root.winfo_y()
-
-    def _drag_move(self, e):
-        try:
-            self.root.geometry(f"+{e.x_root - self._drag['x']}+{e.y_root - self._drag['y']}")
-        except Exception:
-            pass
-
-    def _on_mode_change(self):
-        self.cfg["mode"] = self.mode_var.get()
-        save_config(self.cfg)
-
+    # -- 상태 표시 / 스레드 헬퍼 -------------------------------------------
     def _update_badge(self):
         raw_key = self.cfg.get("gemini_api_key", "").strip()
         key = bool(raw_key)
-        engine = api_engine(raw_key) if key else ""
-        m = self.mode_var.get()
-        if m == "macro":
-            text, color = "⚡ 오프라인 매크로 모드", AMBER
-        elif m == "ai":
-            text, color = (f"✨ {engine} AI 모드", GREEN) if key else ("✨ AI 모드 · 키 필요", DANGER)
+        ov = str(self.cfg.get("engine_override", "auto") or "auto")
+        engine = engine_for_key(raw_key, ov) if key else ""
+        mode = self.cfg.get("mode", "auto")
+        try:
+            mode = self.mode_var.get()
+        except Exception:
+            pass
+        if mode == "macro":
+            text, color = "오프라인", SOFT_AMBER
+        elif mode == "ai":
+            text, color = (f"{engine} AI", SOFT_GREEN) if key else ("AI · 키 필요", SOFT_ROSE)
         else:
-            text, color = (f"🤖 자동 · {engine} AI", GREEN) if key else ("🤖 자동 · 매크로 모드", SKY)
+            text, color = (f"자동 · {engine}", SOFT_GREEN) if key else ("자동 · 오프라인", SOFT_SKY)
         try:
             self.mode_badge.configure(text=text, fg=color)
         except Exception:
             pass
 
-    # -- 상태 표시 / 스레드 헬퍼 -------------------------------------------
     def set_status(self, msg: str):
         try:
-            self.status_var.set(str(msg)[:120])
-        except Exception:
-            pass
-        try:
-            self.mini_status_var.set(str(msg)[:40])
+            self.status_var.set(str(msg)[:46])
         except Exception:
             pass
 
     def ui(self, fn, *args, **kw):
         def _call():
             try:
+                if not getattr(self, "_window_alive", True):
+                    return
                 fn(*args, **kw)
             except Exception:
                 traceback.print_exc()
@@ -2159,15 +3299,20 @@ class WingTapApp:
 
     # -- 종료 / 정지 --------------------------------------------------------
     def quit(self):
+        self._window_alive = False
+        self._orb_job = False
         self.stop_event.set()
-        self.esc_guard.stop()
+        try:
+            self.esc_guard.stop()
+        except Exception:
+            pass
         try:
             self.overlay.hide()
         except Exception:
             pass
         try:
-            if getattr(self, "_mini_visible", False):
-                self.mini_win.withdraw()
+            if self.mascot is not None:
+                self.mascot.hide()
         except Exception:
             pass
         try:
@@ -2177,87 +3322,54 @@ class WingTapApp:
 
     def _on_esc_triple(self):
         if self.busy:
-            self.ui(self.request_stop, "🛑 Esc 3번 연타! 바로 멈췄어요.")
+            self.ui(self.request_stop, "Esc 3번 연타 · 바로 멈췄어요")
 
-    def request_stop(self, msg="🛑 정지! 멈췄어요."):
+    def request_stop(self, msg="멈췄어요"):
         self.stop_event.set()
+        self._set_orb("idle")
         self.set_status(msg)
 
-    # -- API 키 다이얼로그 --------------------------------------------------
-    def open_key_dialog(self):
-        dlg = tk.Toplevel(self.root)
-        dlg.title("AI API 키 (Gemini · Groq · OpenRouter · OpenAI)")
-        dlg.configure(bg=PANEL)
-        dlg.geometry("560x430")
-        dlg.attributes("-topmost", True)
-        dlg.transient(self.root)
-        dlg.grab_set()
-
-        tk.Label(dlg, text="🔑 AI API 키 (Gemini · Groq · OpenRouter · OpenAI)", bg=PANEL, fg=SKY, font=kfont(14, True)).pack(anchor="w", padx=18, pady=(16, 4))
-        guide = (
-            "Gemini:     1) aistudio.google.com/apikey → Create API key (AIza… / AQ.…)\n"
-            "Groq:       1) console.groq.com → API Keys → Create API Key (gsk_…)\n"
-            "OpenRouter: openrouter.ai/keys → Create Key (sk-or-…)\n"
-            "OpenAI:     platform.openai.com/api-keys → Create new secret key (sk-…)\n"
-            "3) 만든 키를 아래에 붙여넣고 [저장] — gsk_→Groq, sk-or-→OpenRouter, sk-→OpenAI, 그 외→Gemini 자동 연결"
-        )
-        tk.Label(dlg, text=guide, bg=PANEL, fg=FG, font=kfont(10, False), justify="left").pack(anchor="w", padx=18)
-
-        tk.Label(dlg, text="API 키", bg=PANEL, fg=MUTED, font=kfont(9, False)).pack(anchor="w", padx=18, pady=(12, 2))
-        key_var = tk.StringVar(value=self.cfg.get("gemini_api_key", ""))
-        key_entry = tk.Entry(dlg, textvariable=key_var, show="•", bg="#0a1426", fg=FG, insertbackground=SKY,
-                             relief="flat", font=kfont(10, False), highlightthickness=1,
-                             highlightbackground="#24365a", highlightcolor=SKY)
-        key_entry.pack(fill="x", padx=18, ipady=5)
-
-        tk.Label(dlg, text="모델", bg=PANEL, fg=MUTED, font=kfont(9, False)).pack(anchor="w", padx=18, pady=(10, 2))
-        model_var = tk.StringVar(value=self.cfg.get("model", DEFAULT_MODEL))
-        combo = ttk.Combobox(dlg, textvariable=model_var, values=MODEL_CHOICES, state="normal", font=kfont(10, False))
-        combo.pack(fill="x", padx=18)
-
-        note_var = tk.StringVar(value="※ 키는 이 컴퓨터의 ~/.wingtap/config.json 에만 저장돼요. 외부로 보내지 않아요.")
-        tk.Label(dlg, textvariable=note_var, bg=PANEL, fg=MUTED, font=kfont(8, False), wraplength=480, justify="left").pack(anchor="w", padx=18, pady=(8, 4))
-
-        def do_save():
-            key = key_var.get().strip()
-            self.cfg["gemini_api_key"] = key
-            self.cfg["model"] = model_var.get().strip() or DEFAULT_MODEL
-            save_config(self.cfg)
-            self._update_badge()
-            if key:
-                self.set_status(f"🔑 {api_engine(key)} API 키를 저장했어요! 이제 {api_engine(key)} AI 모드로 쓸 수 있어요.")
+    # -- 다정한 오류 카드 ---------------------------------------------------
+    def _show_friendly(self, err, exc=None, log_context="ui", already_logged=False):
+        """실제 원인은 로그에, 화면에는 짧은 한국어 한 줄 카드만 띄운다."""
+        if not already_logged:
+            if exc is not None:
+                log_exception(log_context, exc)
             else:
-                self.set_status("API 키를 지웠어요.")
-            dlg.destroy()
+                log_event(log_context, str(err))
+        msg = friendly_error(err)
+        self._errored = True
+        self._set_orb("error")
+        self._mascot_say(self._line("error"), mood="error")
+        self.set_status(msg)
+        self.chat_log(msg, "err")
+        try:
+            self.overlay.show_card(msg, SOFT_ROSE)
+        except Exception:
+            pass
+        return msg
 
-        def do_clear():
-            key_var.set("")
-            note_var.set("키를 지우고 [저장]을 누르면 삭제돼요.")
-
-        btns = tk.Frame(dlg, bg=PANEL)
-        btns.pack(fill="x", padx=18, pady=14)
-        tk.Button(btns, text="저장", command=do_save, bg=GREEN, fg="#052e16", relief="flat",
-                  font=kfont(10, True), padx=16, pady=5, cursor="hand2", bd=0).pack(side="right")
-        tk.Button(btns, text="취소", command=dlg.destroy, bg=PANEL2, fg=FG, relief="flat",
-                  font=kfont(10, True), padx=14, pady=5, cursor="hand2", bd=0).pack(side="right", padx=(0, 8))
-        tk.Button(btns, text="키 지우기", command=do_clear, bg=PANEL2, fg=MUTED, relief="flat",
-                  font=kfont(9, False), padx=10, pady=5, cursor="hand2", bd=0).pack(side="left")
+    # -- 옛 API 키 다이얼로그 호환: 이제 설정 패널을 펼친다 ----------------
+    def open_key_dialog(self):
+        self.toggle_settings(True)
 
     # -- 음성 입력 ----------------------------------------------------------
     def on_mic(self):
         if self.busy:
-            self.set_status("아직 작업 중이에요! ■ 중지 후 다시 말해 주세요.")
+            self.set_status("아직 작업 중이에요 · 중지 후 다시 말해 주세요")
             return
         if sr is None:
-            messagebox.showinfo(
-                "마이크 사용 불가",
-                "음성 입력에 필요한 SpeechRecognition 이 설치되어 있지 않아요.\n"
-                "run_windows.bat 으로 실행하거나 pip install -r requirements.txt 를 해 주세요.\n"
-                "텍스트로 입력해도 똑같이 동작해요!",
-            )
+            log_event("mic", "SpeechRecognition unavailable")
+            self._show_friendly("mic", None, "mic", True)
+            self.stop_event.wait(1.2)
             return
-        self.set_status("🎤 듣고 있어요... 말해 주세요!")
-        self.btn_mic.configure(state="disabled")
+        line = self._say("listening", log=True, speak=False)
+        self._mascot_say(line, mood="listening")
+        self.set_status(f"{line} 듣는 중…")
+        try:
+            self.btn_mic.set_enabled(False)
+        except Exception:
+            pass
         threading.Thread(target=self._listen_worker, daemon=True).start()
 
     def _listen_worker(self):
@@ -2269,95 +3381,119 @@ class WingTapApp:
             text = rec.recognize_google(audio, language="ko-KR")
             self.ui(self._after_listen, text)
         except Exception as e:  # noqa
+            log_exception("mic", e)
             self.ui(self._after_listen, None, str(e))
 
     def _after_listen(self, text, err=None):
         try:
-            self.btn_mic.configure(state="normal")
+            self.btn_mic.set_enabled(True)
         except Exception:
             pass
         if text:
             if getattr(self, "_ph_active", False):
                 self._ph_active = False
+            try:
                 self.entry.delete(0, "end")
-                self.entry.configure(fg=FG)
-            self.entry.delete(0, "end")
-            self.entry.insert(0, text)
-            self.set_status(f"🎤 들었어요: {text}")
+                self.entry.configure(fg=TEXT)
+                self.entry.insert(0, text)
+            except Exception:
+                pass
+            self.set_status(f"들었어요 · {text}")
             self.on_run(text)
         else:
-            self.set_status(f"🎤 못 들었어요({err or '다시 시도'}) — 텍스트로 입력해 주세요.")
+            msg = friendly_error("mic_fail")
+            self.set_status(msg)
+            self.chat_log(msg, "err")
+            self._mascot_say(self._line("error"), mood="error")
 
     # -- 실행 ---------------------------------------------------------------
     def on_run(self, text=None):
         goal = (text if isinstance(text, str) else self._get_goal()).strip()
         if not goal or (getattr(self, "_ph_active", False) and text is None):
-            self.set_status("명령을 입력하거나 🎤 마이크를 눌러 주세요!")
+            self.set_status("명령을 입력하거나 마이크를 눌러 주세요")
             return
         if self.busy:
-            self.set_status("아직 작업 중이에요! ■ 중지 후 다시 시도해 주세요.")
+            self.set_status("아직 작업 중이에요 · 중지 후 다시 시도해 주세요")
             return
         self.busy = True
+        self._errored = False
         self.stop_event.clear()
         if getattr(self, "_ph_active", False):
             self._ph_active = False
         try:
             self.entry.delete(0, "end")
-            self.entry.configure(fg=FG)
+            self.entry.configure(fg=TEXT)
         except Exception:
             pass
         try:
-            self.mini_entry_var.set("")
-        except Exception:
-            pass
-        try:
-            self.btn_run.configure(state="disabled")
+            self.btn_run.set_enabled(False)
         except Exception:
             pass
         self._add_history(goal)
-        self.ui(self.chat_log, f"🧑 시온: {goal}", "user")
-        self.set_status(f"🪽 '{goal}' 시작!")
-        if self.cfg.get("auto_minimize") and not getattr(self, "_mini_visible", False):
-            self.ui(self.toggle_mini)
+        self.chat_log(f"시온 · {goal}", "user")
+        ack = self._line("ack")
+        self._mascot_say(ack, mood="working")
+        self._set_orb("working")
+        self.set_status(f"{self.character['name']} · {ack}")
+        if self.cfg.get("auto_minimize") and not self._collapsed:
+            self._auto_collapsed = True
+            self._set_collapsed(True)
         threading.Thread(target=self._worker, args=(goal,), daemon=True).start()
 
     def _worker(self, goal: str):
+        ok = False
         try:
             mode = self.mode_var.get()
             key = self.cfg.get("gemini_api_key", "").strip()
+            self.ui(self._mascot_set, "working")
+            self.ui(self._set_orb, "working")
             if mode == "macro" or (mode == "auto" and not key):
-                self._run_macro(goal)
+                ok = self._run_macro(goal)
+            elif not key:
+                log_event("no_key", f"goal={goal}")
+                self.ui(self._show_friendly, "no_key", None, "no_key", True)
+                self.stop_event.wait(2.0)
             else:
-                if not key:
-                    self.ui(self.set_status, "🔑 AI API 키가 없어요 → ⚙️ 설정 탭에서 Gemini / Groq / OpenRouter / OpenAI 키를 넣어 주세요.")
-                    self.ui(self.overlay.show_card, "AI API 키가 필요해요!\n⚙️ 설정 탭에서 Gemini(AIza…/AQ.…), Groq(gsk_…), OpenRouter(sk-or-…), OpenAI(sk-…) 키를 넣어 주세요.\n(또는 ⚡ 오프라인 매크로 모드로 바꿔 보세요)", AMBER)
-                    self.stop_event.wait(2.6)
-                else:
-                    self._run_ai(goal, key)
+                ok = self._run_ai(goal, key)
         except pyautogui.FailSafeException:  # type: ignore[union-attr]
-            self.ui(self.set_status, "🛑 마우스가 화면 모서리로 가서 비상정지했어요!")
-            self.ui(self.overlay.show_card, "🛑 비상정지! 마우스를 화면 모서리로 옮겨서 멈췄어요.", AMBER)
-            self.ui(self.chat_log, "🛑 마우스가 화면 모서리로 가서 비상정지했어요!", "sys")
-            time.sleep(1.6)
+            log_exception("failsafe", RuntimeError("pyautogui FAILSAFE - mouse moved to screen corner"))
+            self.ui(self._show_friendly, "failsafe", None, "failsafe", True)
+            self.stop_event.wait(1.6)
         except Exception as e:  # noqa
-            traceback.print_exc()
-            msg = f"앗, 문제가 생겼어요: {e}"
-            self.ui(self.set_status, msg)
-            self.ui(self.overlay.show_card, msg, DANGER)
-            self.ui(self.chat_log, msg, "sys")
-            time.sleep(2.2)
+            log_exception("worker", e)
+            self.ui(self._show_friendly, friendly_error(e), None, "worker", True)
+            self.stop_event.wait(2.4)
         finally:
-            self.ui(self._finish)
+            self.ui(self._finish, bool(ok))
 
-    def _finish(self):
+    def _finish(self, ok=False):
         self.busy = False
         self.stop_event.clear()
         try:
             self.overlay.hide()
-            self.btn_run.configure(state="normal")
+            self.btn_run.set_enabled(True)
         except Exception:
             pass
-        self.set_status("준비 완료! 무엇을 해 줄까요? · Esc 3번 연타 = 비상정지")
+        if self._auto_collapsed:
+            self._auto_collapsed = False
+            self._set_collapsed(False)
+        if ok:
+            line = self._line("done")
+            self._set_orb("done")
+            self._mascot_say(line, mood="done")
+            self.chat_log(f"{self.character['name']} · {line}", "ok")
+            self.set_status(line)
+        elif not self._errored:
+            self._set_orb("idle")
+            self._mascot_set("idle")
+            self.set_status("멈췄어요 · 다시 말해 주면 이어서 할게요")
+        else:
+            try:
+                self.root.after(3200, lambda: None if self.busy else self._set_orb("idle"))
+            except Exception:
+                pass
+        self._errored = False
+        self._placeholder_on()
 
     # -- 공통: 카운트다운 --------------------------------------------------
     def _countdown(self, seconds: int, message: str) -> bool:
@@ -2435,10 +3571,11 @@ class WingTapApp:
             return f"{sec:.1f}초 대기"
         return "알 수 없는 동작"
 
-    # -- (1) AI 모드 (Gemini · Groq · OpenRouter · OpenAI 자동 선택) ------------------
-    def _run_ai(self, goal: str, api_key: str):
+    # -- (1) AI 모드 (Gemini · Groq · OpenRouter · OpenAI — 자동/직접 선택) --
+    def _run_ai(self, goal: str, api_key: str) -> bool:
         model = (self.cfg.get("model") or DEFAULT_MODEL).strip()
-        engine = api_engine(api_key)
+        override = str(self.cfg.get("engine_override", "auto") or "auto")
+        engine = engine_for_key(api_key, override)
         history = []
         max_steps = MAX_AI_STEPS
         sw = self.root.winfo_screenwidth()
@@ -2453,13 +3590,19 @@ class WingTapApp:
         completed = False
         for step in range(1, max_steps + 1):
             if self.stop_event.is_set():
-                return
-            self.ui(self.set_status, f"👀 화면을 보는 중... ({step}/{max_steps})")
-            png, sw, sh = capture_screen(max_w=1280)
+                return False
+            self.ui(self.set_status, f"화면 보는 중 · {step}/{max_steps}")
+            try:
+                png, sw, sh = capture_screen(max_w=1280)
+            except Exception as e:  # noqa
+                log_exception("capture_screen", e)
+                self.ui(self._show_friendly, "default", None, "capture_screen", True)
+                self.stop_event.wait(2.0)
+                return False
 
-            self.ui(self.set_status, f"✨ {engine}가 생각 중... ({step}/{max_steps})")
+            self.ui(self.set_status, f"{self._line('thinking')} · {engine} {step}/{max_steps}")
             prompt = build_prompt(goal, history, step, max_steps, sw, sh, hint)
-            raw = ask_ai(api_key, model, prompt, png)
+            raw = ask_ai(api_key, model, prompt, png, engine=override)
             act = parse_action_json(raw)
 
             action = str(act.get("action", "done")).strip().lower()
@@ -2475,12 +3618,12 @@ class WingTapApp:
             sensitive = bool(act.get("sensitive")) or is_sensitive_text(thought + " " + message + " " + action)
 
             if action == "done" or done_flag:
-                final_msg = message or "다 했어요!"
+                final_msg = message or self._line("done")
                 completed = True
-                self.ui(self.overlay.show_annotation, sw // 2, int(sh * 0.42), f"✅ {final_msg}", SKY)
-                self.ui(self.set_status, f"✅ {final_msg}")
-                self.ui(self.chat_log, f"✅ {final_msg}  ({len(history)}단계 실행)", "ok")
-                self.stop_event.wait(2.0)
+                self.ui(self.overlay.show_annotation, sw // 2, int(sh * 0.42), final_msg, SOFT_SKY)
+                self.ui(self.set_status, final_msg)
+                self.ui(self.chat_log, f"{final_msg}  ({len(history)}단계 실행)", "ok")
+                self.stop_event.wait(1.6)
                 break
 
             px, py, ex, ey = None, None, None, None
@@ -2506,42 +3649,43 @@ class WingTapApp:
                 "scroll": "화면을 스크롤할게요!",
                 "wait": "잠깐 기다릴게요...",
             }.get(action, "다음 동작을 할게요!")
-            bubble = message or default_msg
+            bubble = message or persona_bubble(self.character, action, rng=random) or default_msg
             color = AMBER if sensitive else GREEN
 
             self.ui(self.overlay.show_annotation, px, py, bubble, color, action, ex, ey)
             # 사용자가 AI 커서·동그라미·말풍선을 볼 시간 (Esc/중지로 언제든 취소 가능)
             if self.stop_event.wait(1.15):
-                return
+                return False
 
             if sensitive or self.confirm_var.get():
-                tip = "민감한 동작이에요! 3초 뒤 실행할게요 (■ 중지로 취소)" if sensitive else "확인 모드: 3초 뒤 실행할게요"
-                self.ui(self.set_status, f"⏳ {tip}")
+                tip = "민감한 동작이에요 · 3초 뒤 실행할게요 (중지로 취소)" if sensitive else "확인 모드 · 3초 뒤 실행할게요"
+                self.ui(self.set_status, tip)
                 if not self._countdown(3, tip):
-                    return
+                    return False
 
             self.ui(self.overlay.hide)
             self.stop_event.wait(0.08)
 
             desc = self.do_action(act, sw, sh)
             history.append(f"{step}. [{bubble}] → {desc}")
-            self.ui(self.set_status, f"✦ {step}단계: {desc}")
-            self.ui(self.chat_log, f"✦ {step}단계: {desc}", "sys")
+            self.ui(self.set_status, f"{step}단계 · {desc}")
+            self.ui(self.chat_log, f"{step}단계 · {desc}", "step")
             self.stop_event.wait(0.5)
         else:
-            self.ui(self.overlay.show_card, f"⏱️ {max_steps}단계까지 했는데 아직 끝이 아니에요.\n더 구체적으로 다시 말해 주세요!", AMBER)
-            self.ui(self.chat_log, f"⚠️ {max_steps}단계까지 했는데 아직 끝이 아니에요. 더 구체적으로 다시 말해 주세요!", "sys")
+            log_event("max_steps", f"goal={goal} steps={max_steps}")
+            self.ui(self._show_friendly, "max_steps", None, "max_steps", True)
             self.stop_event.wait(2.0)
 
         if completed:
             self._record_success(goal, "ai")
-            self.ui(self.chat_log, f"📜 '{goal}' 성공 기록을 기억해 뒀어요. (📜 기억 & 기록)", "sys")
+            return True
+        return False
 
     # -- (2) 오프라인 매크로 모드 -------------------------------------------
-    def _run_macro(self, goal: str):
+    def _run_macro(self, goal: str) -> bool:
         parts = split_compound(goal)
         if not parts:
-            return
+            return False
         # 정확히 사용자 별칭 이름이면 별칭 값(URL 또는 명령)으로 바꾼다.
         aliases = self.mem.get("aliases", {}) or {}
         for name, value in aliases.items():
@@ -2558,49 +3702,59 @@ class WingTapApp:
         all_ok = True
         for idx, part in enumerate(parts):
             if self.stop_event.is_set():
-                return
+                return False
             if part.startswith("http"):
                 url = part
                 plan = {
-                    "bubble": f"별칭으로 사이트를 열게요! 🌐",
+                    "bubble": "별칭으로 사이트를 열게요",
                     "sensitive": False,
-                    "done": "열었어요!",
-                    "run": lambda u=url: (webbrowser.open(u), "별칭 사이트를 열었어요!")[1],
+                    "done": "열었어요",
+                    "run": lambda u=url: (webbrowser.open(u), "별칭 사이트를 열었어요")[1],
                 }
             else:
                 plan = self.macro_plan(part)
             if plan is None:
                 all_ok = False
-                self.ui(self.chat_log, f"❓ '{part}' — 아직 모르는 명령이에요. 예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘 · 볼륨 올려 · 스크린샷 찍어줘", "sys")
-                self.ui(self.overlay.show_card, "⚡ 매크로 모드에선 아직 모르는 명령이에요!\n예) 메모장 열어줘 · 계산기 열어줘 · 유튜브에서 로블록스 검색해줘\n볼륨 올려 · 스크린샷 찍어줘 · 창 전환 · 메모장에 숙제 적어줘\n✨ Gemini · Groq · OpenRouter · OpenAI API 키를 넣으면 AI가 뭐든 해요!", SKY)
-                self.ui(self.set_status, f"⚡ '{part}' — 모르는 명령이에요")
+                log_event("macro_unknown", f"part={part}")
+                msg = friendly_error("unknown")
+                self.ui(self.chat_log, f"'{part}' · {msg}", "err")
+                self.ui(self.overlay.show_card, msg, SOFT_SKY)
+                self.ui(self._mascot_say, self._line("error"), "error")
+                self.ui(self.set_status, msg)
                 self.stop_event.wait(1.8)
                 continue
 
             sensitive = bool(plan.get("sensitive"))
             color = AMBER if sensitive else GREEN
-            bubble = plan.get("bubble", "실행할게요!")
-            self.ui(self.chat_log, f"✦ ({idx + 1}/{len(parts)}) {bubble}", "sys")
+            bubble = plan.get("bubble", "실행할게요")
+            self.ui(self.chat_log, f"({idx + 1}/{len(parts)}) {bubble}", "step")
             self.ui(self.overlay.show_annotation, px, py, bubble, color)
             if self.stop_event.wait(1.05):
-                return
+                return False
             if sensitive or self.confirm_var.get():
-                tip = "민감한 동작이에요! 3초 뒤 실행할게요 (■ 중지로 취소)" if sensitive else "확인 모드: 3초 뒤 실행할게요"
+                tip = "민감한 동작이에요 · 3초 뒤 실행할게요 (중지로 취소)" if sensitive else "확인 모드 · 3초 뒤 실행할게요"
                 if not self._countdown(3, tip):
-                    return
+                    return False
             self.ui(self.overlay.hide)
             self.stop_event.wait(0.08)
 
-            result = plan["run"]()
-            done_msg = result or plan.get("done", "완료!")
-            self.ui(self.overlay.show_annotation, px, py, f"✅ {done_msg}", SKY)
-            self.ui(self.set_status, f"✅ {done_msg}")
-            self.ui(self.chat_log, f"✅ {done_msg}", "ok")
-            self.stop_event.wait(1.4)
+            try:
+                result = plan["run"]()
+            except Exception as e:  # noqa
+                log_exception("macro_run", e)
+                all_ok = False
+                self.ui(self._show_friendly, friendly_error(e), None, "macro_run", True)
+                self.stop_event.wait(2.0)
+                continue
+            done_msg = result or plan.get("done", "완료")
+            self.ui(self.overlay.show_annotation, px, py, done_msg, SOFT_SKY)
+            self.ui(self.set_status, done_msg)
+            self.ui(self.chat_log, done_msg, "ok")
+            self.stop_event.wait(1.2)
 
         if all_ok:
             self._record_success(goal, "macro")
-            self.ui(self.chat_log, f"📜 '{goal}' 성공 기록을 기억해 뒀어요. (📜 기억 & 기록)", "sys")
+        return all_ok
 
     def macro_plan(self, goal: str):
         """한국어 명령 → {'bubble', 'run', 'done', 'sensitive'} 또는 None."""
