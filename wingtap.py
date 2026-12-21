@@ -2463,7 +2463,7 @@ class WingTapApp:
         self.entry.bind("<Return>", lambda e: self.on_run())
         self.entry.bind("<Up>", lambda e: self._recall_history(-1))
         self.entry.bind("<Down>", lambda e: self._recall_history(1))
-        self.entry.bind("<FocusIn>", self._ph_clear)
+        self.entry.bind("<KeyPress>", self._ph_key)
         self.entry.bind("<FocusOut>", lambda e: self._placeholder_on())
 
         # ── 동작 줄 ──
@@ -3221,11 +3221,30 @@ class WingTapApp:
 
     # -- 입력창 placeholder / history --------------------------------------
     def _placeholder_on(self):
-        if not self.entry_var.get() and not self.busy:
+        if not self.entry_var.get() and not self.busy and not getattr(self, "_ph_active", False):
             self.entry.configure(fg=TEXT_FAINT)
-            if not getattr(self, "_ph_active", False):
-                self._ph_active = True
-                self.entry_var.set("무엇을 해 줄까요? 예) 유튜브 켜서 영상 틀어줘")
+            self._ph_active = True
+            self.entry_var.set("무엇을 해 줄까요? 예) 유튜브 켜서 영상 틀어줘")
+
+    def _ph_key(self, e=None):
+        """placeholder 가 보이는 상태에서 실제로 글자를 치면 placeholder 를 지우고 그 글자부터 입력한다."""
+        if not getattr(self, "_ph_active", False):
+            return None
+        keysym = str(getattr(e, "keysym", "") or "")
+        if keysym in ("Up", "Down", "Return", "KP_Enter", "Escape", "Tab", "Shift_L", "Shift_R",
+                      "Control_L", "Control_R", "Alt_L", "Alt_R", "Left", "Right", "Home", "End"):
+            return None
+        self._ph_active = False
+        try:
+            self.entry.delete(0, "end")
+            self.entry.configure(fg=TEXT)
+            ch = str(getattr(e, "char", "") or "")
+            if ch and ch.isprintable():
+                self.entry.insert(0, ch)
+                self.entry.icursor("end")
+        except Exception:
+            pass
+        return "break"
 
     def _ph_clear(self, _e=None):
         if getattr(self, "_ph_active", False):
@@ -3715,6 +3734,7 @@ class WingTapApp:
                 plan = self.macro_plan(part)
             if plan is None:
                 all_ok = False
+                self._errored = True
                 log_event("macro_unknown", f"part={part}")
                 msg = friendly_error("unknown")
                 self.ui(self.chat_log, f"'{part}' · {msg}", "err")
