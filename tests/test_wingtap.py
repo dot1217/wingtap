@@ -925,5 +925,245 @@ class ActionTest(unittest.TestCase):
         self.assertIn("최근에 성공했던 명령", p)
 
 
+# ---------------------------------------------------------------------------
+# 7. v2.0 — 캐릭터(마스코트)·성향(persona)·저장
+# ---------------------------------------------------------------------------
+class CharacterTest(unittest.TestCase):
+    def test_load_characters_from_assets(self):
+        chars = wingtap.load_characters()
+        self.assertGreaterEqual(len(chars), 6)
+        ids = [c["id"] for c in chars]
+        self.assertEqual(ids[0], "cheese")
+        for cid in ("cheese", "sol", "dang", "mint", "lav", "ki"):
+            self.assertIn(cid, ids)
+        for c in chars:
+            for field in ("id", "name", "image", "color", "persona", "face"):
+                self.assertIn(field, c)
+            p = c["persona"]
+            self.assertTrue(p["tone"], c["id"])
+            for k in ("greeting", "listening", "ack", "thinking", "working", "done", "error"):
+                self.assertTrue(p["lines"].get(k), (c["id"], k))
+            self.assertTrue(p["bubbles"].get("default"), c["id"])
+            img = wingtap.CHARACTERS_DIR / c["image"]
+            self.assertTrue(img.exists(), img)
+            from PIL import Image as PILImage
+
+            with PILImage.open(img) as im:
+                self.assertEqual(im.size, (200, 200), c["id"])
+
+    def test_default_character_is_pink_cheese(self):
+        c = wingtap.get_character(None)
+        self.assertEqual(c["id"], "cheese")
+        self.assertEqual(c["glyph"], "ㅊ")
+        self.assertEqual(c["color"].upper(), "#FF8FB8")
+        self.assertIn("반말", c["persona"]["style"])
+
+    def test_persona_lines_differ_between_characters(self):
+        ch = wingtap.character_map()
+        self.assertNotEqual(ch["cheese"]["persona"]["lines"]["ack"], ch["sol"]["persona"]["lines"]["ack"])
+        self.assertNotEqual(ch["cheese"]["persona"]["lines"]["done"], ch["dang"]["persona"]["lines"]["done"])
+        rng = types.SimpleNamespace(randrange=lambda n: 1 % n)
+        self.assertEqual(wingtap.persona_line(ch["cheese"], "done", rng=rng),
+                         ch["cheese"]["persona"]["lines"]["done"][1])
+        self.assertEqual(wingtap.persona_line(ch["sol"], "greeting"),
+                         ch["sol"]["persona"]["lines"]["greeting"][0])
+        self.assertEqual(wingtap.persona_bubble(ch["dang"], "click"),
+                         ch["dang"]["persona"]["bubbles"]["click"])
+        self.assertEqual(wingtap.persona_bubble(ch["dang"], "nope"),
+                         ch["dang"]["persona"]["bubbles"]["default"])
+        self.assertIn("반말", ch["ki"]["persona"]["style"])
+        self.assertIn("존댓말", ch["sol"]["persona"]["style"])
+
+    def test_unknown_character_falls_back_to_default(self):
+        self.assertEqual(wingtap.get_character("does-not-exist")["id"], "cheese")
+        self.assertEqual(wingtap.normalize_character_id(""), "cheese")
+
+    def test_user_can_add_character_by_data_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "characters.json"
+            data = json.loads(wingtap.CHARACTERS_JSON.read_text(encoding="utf-8"))
+            data["characters"].append({
+                "id": "peach", "name": "피치", "glyph": "ㅅ", "color": "#FDBA74", "image": "peach.png",
+                "persona": {"tone": "새 친구", "greeting": ["안녕! 나 피치야"], "ack": ["해 볼게!"]},
+            })
+            p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            chars = wingtap.load_characters(p)
+            self.assertIn("peach", [c["id"] for c in chars])
+            c = wingtap.get_character("peach", chars)
+            self.assertEqual(c["persona"]["lines"]["greeting"][0], "안녕! 나 피치야")
+            # 비어 있는 성향 줄은 기본 문구로 채워져 앱이 깨지지 않는다
+            self.assertTrue(c["persona"]["lines"]["error"])
+            self.assertEqual(c["name"], "피치")
+
+    def test_broken_file_falls_back_without_crashing(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "characters.json"
+            p.write_text("{ not json", encoding="utf-8")
+            chars = wingtap.load_characters(p)
+            self.assertEqual(len(chars), 1)
+            self.assertEqual(chars[0]["id"], "cheese")
+
+    def test_character_choice_persisted_in_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_cfg, orig_dir = wingtap.CONFIG_PATH, wingtap.APP_DIR
+            wingtap.APP_DIR = Path(td)
+            wingtap.CONFIG_PATH = Path(td) / "config.json"
+            try:
+                cfg = {"gemini_api_key": "AQ.x"}
+                for k, v in wingtap.DEFAULT_CFG.items():
+                    cfg.setdefault(k, v)
+                wingtap.apply_character_to_config(cfg, "lav")
+                wingtap.save_config(cfg)
+                loaded = wingtap.load_config()
+                self.assertEqual(loaded["character"], "lav")
+                self.assertEqual(wingtap.get_character(loaded["character"])["name"], "라브")
+                self.assertIn("engine_override", wingtap.DEFAULT_CFG)
+                self.assertIn("mascot_visible", wingtap.DEFAULT_CFG)
+                self.assertIn("mascot_pos", wingtap.DEFAULT_CFG)
+            finally:
+                wingtap.CONFIG_PATH, wingtap.APP_DIR = orig_cfg, orig_dir
+
+    def test_builtin_characters_have_vector_strokes_and_faces(self):
+        for c in wingtap.load_characters():
+            self.assertIn(c["glyph"], wingtap.GLYPH_STROKES)
+            self.assertEqual(len(c["face"]["eye_l"]), 2)
+            self.assertEqual(len(c["face"]["eye_r"]), 2)
+            self.assertEqual(len(c["face"]["mouth"]), 2)
+            self.assertGreater(c["face"]["eye_rad"], 0.0)
+
+
+# ---------------------------------------------------------------------------
+# 8. v2.0 — 다정한 한국어 오류 카드 + 로그
+# ---------------------------------------------------------------------------
+class FriendlyErrorTest(unittest.TestCase):
+    def test_each_common_error_maps_to_one_line_korean(self):
+        cases = {
+            "auth": [
+                "API 키가 올바르지 않거나 권한이 없어요. [HTTP 401 API key not valid]",
+                "RuntimeError: 403 Forbidden",
+                "UNAUTHENTICATED ACCESS_TOKEN_TYPE_UNSUPPORTED",
+            ],
+            "quota": ["HTTP 429 Too Many Requests", "무료 사용 한도를 잠깐 넘었어요. 1분쯤 뒤에 다시 시도해 주세요."],
+            "credit": ["402 Payment Required insufficient credits", "크레딧이 부족해 다음 모델로 다시 시도해요"],
+            "model": [
+                "모델 'gemini-3.8-flash'을(를) 찾지 못했어요(종료되었을 수 있어요). "
+                "⚙ API 키에서 모델을 gemini-3.8-flash로 바꿔 보세요.",
+                "404 model_not_found",
+            ],
+            "network": ["인터넷에 연결하지 못했어요: [Errno -3] Temporary failure"],
+            "parse": ["AI 답을 JSON으로 읽지 못했어요: hello"],
+            "empty": ["AI가 빈 답을 보냈어요 (finish_reason=stop). 다시 시도해 주세요."],
+        }
+        for kind, samples in cases.items():
+            for sample in samples:
+                msg = wingtap.friendly_error(RuntimeError(sample))
+                self.assertEqual(msg, wingtap.FRIENDLY_MESSAGES[kind], (kind, sample, msg))
+                self.assertNotIn("\n", msg)
+                for raw in ("HTTP", "RuntimeError", "not valid", "Too Many"):
+                    self.assertNotIn(raw, msg)
+
+    def test_direct_keys_and_default(self):
+        for key in ("no_key", "failsafe", "max_steps", "unknown", "mic", "mic_fail"):
+            self.assertEqual(wingtap.friendly_error(key), wingtap.FRIENDLY_MESSAGES[key])
+        self.assertEqual(wingtap.friendly_error(ValueError("완전히 알 수 없는 것")),
+                         wingtap.FRIENDLY_MESSAGES["default"])
+
+    def test_log_records_original_cause_only_in_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig = wingtap.LOG_PATH
+            wingtap.LOG_PATH = Path(td) / "wingtap.log"
+            try:
+                try:
+                    raise RuntimeError("HTTP 401 API key not valid: details-xyz")
+                except RuntimeError as e:
+                    self.assertNotIn("details-xyz", wingtap.friendly_error(e))
+                    wingtap.log_exception("unit", e)
+                txt = wingtap.LOG_PATH.read_text(encoding="utf-8")
+                self.assertIn("[error]", txt)
+                self.assertIn("details-xyz", txt)
+                self.assertIn("Traceback", txt)
+                wingtap.log_event("unit", "plain message")
+                self.assertIn("plain message", wingtap.LOG_PATH.read_text(encoding="utf-8"))
+            finally:
+                wingtap.LOG_PATH = orig
+
+
+# ---------------------------------------------------------------------------
+# 9. v2.0 — 연결 방식 직접 선택(엔진 override)
+# ---------------------------------------------------------------------------
+class EngineOverrideTest(unittest.TestCase):
+    def test_auto_and_manual_override(self):
+        self.assertEqual(wingtap.engine_for_key("gsk_abc", "auto"), "Groq")
+        self.assertEqual(wingtap.engine_for_key("AIzaSyAbc", "auto"), "Gemini")
+        self.assertEqual(wingtap.engine_for_key("AIzaSyAbc", "OpenRouter"), "OpenRouter")
+        self.assertEqual(wingtap.engine_for_key("gsk_abc", "Gemini"), "Gemini")
+        self.assertEqual(wingtap.engine_for_key("sk-or-v1-x", "bogus"), "OpenRouter")
+        self.assertEqual(wingtap.engine_for_key("sk-proj-abc", "auto"), "OpenAI")
+
+    def test_manual_engine_routes_request_even_if_prefix_differs(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            return FakeHTTPResponse({"choices": [{"message": {"content": "ok"}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("AIzaSy-looking-key", "gemini-3.8-flash", "hi", b"png", engine="Groq")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+        self.assertEqual(out, "ok")
+        self.assertEqual(captured["url"], wingtap.GROQ_API_URL)
+        self.assertEqual(captured["headers"].get("authorization"), "Bearer AIzaSy-looking-key")
+
+    def test_manual_gemini_routes_gsk_key_to_gemini(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in dict(req.headers).items()}
+            return FakeHTTPResponse({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+
+        orig = wingtap.urllib.request.urlopen
+        wingtap.urllib.request.urlopen = fake_urlopen
+        try:
+            out = wingtap.ask_ai("gsk_something", "gemini-3.8-flash", "hi", engine="Gemini")
+        finally:
+            wingtap.urllib.request.urlopen = orig
+        self.assertEqual(out, "ok")
+        self.assertIn("generativelanguage.googleapis.com", captured["url"])
+        self.assertEqual(captured["headers"].get("x-goog-api-key"), "gsk_something")
+
+
+# ---------------------------------------------------------------------------
+# 10. v2.0 — 오버레이 카드/색 도우미
+# ---------------------------------------------------------------------------
+class OverlayCardStyleTest(unittest.TestCase):
+    def test_show_card_is_compact_dark_glass_not_red(self):
+        ov, _clock = make_overlay()
+        ov.show_card("키가 만료됐거나 잘못됐어요 — 설정에서 다시 넣어 주세요", wingtap.DANGER)
+        polys = [it for it in ov.canvas.items.values() if it["kind"] == "polygon"]
+        self.assertTrue(polys)
+        fills = [it["kw"].get("fill") for it in polys]
+        self.assertIn(wingtap.GLASS, fills)
+        self.assertNotIn("#ef4444", fills)
+        self.assertNotIn(wingtap.DANGER, [it["kw"].get("outline") for it in polys])
+        self.assertIn(wingtap.SOFT_ROSE, [it["kw"].get("outline") for it in polys])
+        texts = [it["kw"].get("text") for it in ov.canvas.items.values() if it["kind"] == "text"]
+        self.assertTrue(any("설정에서 다시" in (t or "") for t in texts))
+        self.assertFalse(any("\n" in (t or "") for t in texts if "설정에서 다시" in (t or "")))
+
+    def test_soft_accent_and_mix_color(self):
+        self.assertEqual(wingtap.soft_accent("#ef4444"), wingtap.SOFT_ROSE)
+        self.assertEqual(wingtap.soft_accent("#f59e0b"), wingtap.SOFT_AMBER)
+        self.assertEqual(wingtap.soft_accent("#22c55e"), wingtap.SOFT_GREEN)
+        self.assertEqual(wingtap.mix_color("#000000", "#ffffff", 0.5), "#808080")
+        self.assertTrue(wingtap.mix_color("bad", "#ffffff", 0.5).startswith("#"))
+        pts = wingtap.rr_points(0, 0, 100, 40, 12)
+        self.assertEqual(len(pts), 24)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
